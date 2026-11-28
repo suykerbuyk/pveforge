@@ -45,6 +45,9 @@ func wholeNode(node string) *acceptFake {
 		"/cluster/status":                               goodStatus,
 		"/cluster/config/qdevice":                       `{"Algorithm":"Fifty-Fifty split","Model":"Net","QNetd host":"198.51.100.13:5403","State":"Connected","Tie-breaker":"Node with lowest node ID"}`,
 		"/nodes/" + node + "/storage/pvh-shared/status": `{"active":1,"enabled":1,"type":"nfs","total":1,"used":0,"avail":1}`,
+		"/nodes/" + node + "/storage/pvh-zfs/status":    `{"active":1,"enabled":1,"type":"zfspool","total":1,"used":0,"avail":1}`,
+		"/storage/pvh-zfs":                              `{"storage":"pvh-zfs","type":"zfspool","pool":"pvhpool","content":"images,rootdir","nodes":"pvh-n1,pvh-n2"}`,
+		"/nodes/" + node + "/disks/zfs":                 `[{"name":"pvhpool","size":85899345920,"alloc":1048576,"free":85898297344,"frag":0,"dedup":1,"health":"ONLINE"}]`,
 		"/nodes/" + node + "/status":                    `{"uptime":42,"cpu":0.01}`,
 	}}
 }
@@ -66,7 +69,8 @@ func TestAccept_AWholeClusterPasses(t *testing.T) {
 	}
 	// Anti-vacuity: every check was asked of every node, through its own client.
 	for _, n := range NodeNames {
-		want := []string{"GET /cluster/status", "GET /cluster/config/qdevice", "GET /nodes/" + n + "/storage/pvh-shared/status", "GET /nodes/" + n + "/status"}
+		want := []string{"GET /cluster/status", "GET /cluster/config/qdevice", "GET /nodes/" + n + "/storage/pvh-shared/status",
+			"GET /nodes/" + n + "/storage/pvh-zfs/status", "GET /storage/pvh-zfs", "GET /nodes/" + n + "/disks/zfs", "GET /nodes/" + n + "/status"}
 		if strings.Join(fakes[n].calls, "\n") != strings.Join(want, "\n") {
 			t.Errorf("%s calls:\n%s\nwant:\n%s", n, strings.Join(fakes[n].calls, "\n"), strings.Join(want, "\n"))
 		}
@@ -77,6 +81,8 @@ func TestAccept_AWholeClusterPasses(t *testing.T) {
 func TestAccept_EachCheckFailsAlone(t *testing.T) {
 	storage := func(n string) string { return "/nodes/" + n + "/storage/pvh-shared/status" }
 	status := func(n string) string { return "/nodes/" + n + "/status" }
+	zfsStatus := func(n string) string { return "/nodes/" + n + "/storage/pvh-zfs/status" }
+	zfsPools := func(n string) string { return "/nodes/" + n + "/disks/zfs" }
 	for _, node := range NodeNames {
 		for _, c := range []struct {
 			name, path, answer, want string
@@ -96,6 +102,27 @@ func TestAccept_EachCheckFailsAlone(t *testing.T) {
 			{name: "shared storage inactive", path: storage(node), answer: `{"active":0,"enabled":1}`, want: "not active"},
 			{name: "shared storage without active", path: storage(node), answer: `{"enabled":1}`, want: "not active"},
 			{name: "shared storage unreadable", path: storage(node), err: errors.New("storage 'pvh-shared' does not exist"), want: "does not exist"},
+			// The nested ZFS storage (X8): each condition fails Accept alone.
+			{name: "zfs storage wrong type", path: zfsStatus(node), answer: `{"active":1,"enabled":1,"type":"lvmthin"}`, want: `not "zfspool"`},
+			{name: "zfs storage without type", path: zfsStatus(node), answer: `{"active":1,"enabled":1}`, want: `not "zfspool"`},
+			{name: "zfs storage inactive", path: zfsStatus(node), answer: `{"active":0,"enabled":1,"type":"zfspool"}`, want: "not active"},
+			{name: "zfs storage disabled", path: zfsStatus(node), answer: `{"active":1,"enabled":0,"type":"zfspool"}`, want: "not enabled"},
+			{name: "zfs storage without enabled", path: zfsStatus(node), answer: `{"active":1,"type":"zfspool"}`, want: "not enabled"},
+			{name: "zfs storage shared", path: zfsStatus(node), answer: `{"active":1,"enabled":1,"type":"zfspool","shared":1}`, want: "shared"},
+			{name: "zfs storage shared as text", path: zfsStatus(node), answer: `{"active":1,"enabled":1,"type":"zfspool","shared":"yes"}`, want: "shared"},
+			{name: "zfs storage shared true", path: zfsStatus(node), answer: `{"active":true,"enabled":true,"type":"zfspool","shared":true}`, want: "shared"},
+			{name: "zfs storage active as text", path: zfsStatus(node), answer: `{"active":"1","enabled":1,"type":"zfspool"}`, want: "not active"},
+			{name: "zfs storage inactive false", path: zfsStatus(node), answer: `{"active":false,"enabled":true,"type":"zfspool"}`, want: "not active"},
+			{name: "zfs storage disabled false", path: zfsStatus(node), answer: `{"active":true,"enabled":false,"type":"zfspool"}`, want: "not enabled"},
+			{name: "zfs storage unreadable", path: zfsStatus(node), err: errors.New("storage 'pvh-zfs' does not exist"), want: "does not exist"},
+			{name: "zfs storage points at another pool", path: "/storage/pvh-zfs", answer: `{"storage":"pvh-zfs","type":"zfspool","pool":"rpool"}`, want: `not "pvhpool"`},
+			{name: "zfs storage without a pool", path: "/storage/pvh-zfs", answer: `{"storage":"pvh-zfs","type":"zfspool"}`, want: `not "pvhpool"`},
+			{name: "zfs pool list empty", path: zfsPools(node), answer: `[]`, want: "no pool pvhpool is listed"},
+			{name: "zfs pool list has another pool only", path: zfsPools(node), answer: `[{"name":"rpool","health":"ONLINE"}]`, want: "no pool pvhpool is listed"},
+			{name: "zfs pool degraded", path: zfsPools(node), answer: `[{"name":"pvhpool","health":"DEGRADED"}]`, want: "DEGRADED"},
+			{name: "zfs pool without health", path: zfsPools(node), answer: `[{"name":"pvhpool"}]`, want: "not ONLINE"},
+			{name: "zfs pool list null", path: zfsPools(node), answer: `null`, want: "not a JSON array"},
+			{name: "zfs pool list unreadable", path: zfsPools(node), err: errors.New("403 Permission check failed"), want: "403"},
 			{name: "node without uptime", path: status(node), answer: `{"cpu":0.01}`, want: "no uptime"},
 			{name: "node uptime zero", path: status(node), answer: `{"uptime":0}`, want: "no uptime"},
 			{name: "node status null", path: status(node), answer: `null`, want: "not a JSON object"},
@@ -191,16 +218,16 @@ func TestAwait_TheAttemptCarriesTheDeadline(t *testing.T) {
 // failure, and so is an Accept failure on a harness Open vetted.
 func TestAcceptOnce_OpenThenAccept(t *testing.T) {
 	refused := errors.New("harness guard: the roster is the operator's")
-	if err := acceptOnce(context.Background(), func(context.Context) (*Harness, error) { return nil, refused }); !errors.Is(err, refused) {
+	if err := acceptOnce(context.Background(), func(context.Context) (*Harness, error) { return nil, refused }, true); !errors.Is(err, refused) {
 		t.Fatalf("acceptOnce = %v, want Open's refusal", err)
 	}
 	h, fakes := wholeHarness()
 	fakes["pvh-n1"].answers["/cluster/config/qdevice"] = `{"State":"Disconnected"}`
-	if err := acceptOnce(context.Background(), func(context.Context) (*Harness, error) { return h, nil }); err == nil || !strings.Contains(err.Error(), "Disconnected") {
+	if err := acceptOnce(context.Background(), func(context.Context) (*Harness, error) { return h, nil }, true); err == nil || !strings.Contains(err.Error(), "Disconnected") {
 		t.Fatalf("acceptOnce = %v, want Accept's failure", err)
 	}
 	h, _ = wholeHarness()
-	if err := acceptOnce(context.Background(), func(context.Context) (*Harness, error) { return h, nil }); err != nil {
+	if err := acceptOnce(context.Background(), func(context.Context) (*Harness, error) { return h, nil }, true); err != nil {
 		t.Fatalf("acceptOnce = %v, want nil", err)
 	}
 }
@@ -212,5 +239,69 @@ func TestAcceptOnce_RefusedWithoutTheHarnessEnvironment(t *testing.T) {
 	t.Setenv(OuterRostersVar, "")
 	if err := AcceptOnce(context.Background()); !errors.Is(err, ErrGuard) {
 		t.Fatalf("AcceptOnce = %v, want a guard refusal", err)
+	}
+}
+
+// golden/reset --no-zfs: a build made without NODE_ZFS_GIB has no pvh-zfs, and
+// acceptance without the ZFS checks must pass it AND must not even ask for
+// the ZFS paths. The same cluster fails the default mode, which is what keeps
+// --no-zfs from being the default's silent twin.
+func TestAcceptWith_NoZFSSkipsTheZFSChecks(t *testing.T) {
+	h, fakes := wholeHarness()
+	for _, n := range NodeNames {
+		delete(fakes[n].answers, "/nodes/"+n+"/storage/pvh-zfs/status")
+		delete(fakes[n].answers, "/storage/pvh-zfs")
+		delete(fakes[n].answers, "/nodes/"+n+"/disks/zfs")
+	}
+	if err := h.AcceptWith(context.Background(), false); err != nil {
+		t.Fatalf("AcceptWith(false): %v", err)
+	}
+	for _, n := range NodeNames {
+		for _, c := range fakes[n].calls {
+			if strings.Contains(c, "pvh-zfs") || strings.Contains(c, "disks/zfs") {
+				t.Errorf("%s asked %q with ZFS checks off", n, c)
+			}
+		}
+	}
+	// The default mode refuses the same cluster, naming pvh-zfs (A6).
+	if err := h.Accept(context.Background()); err == nil || !strings.Contains(err.Error(), "pvh-zfs") {
+		t.Fatalf("Accept on a cluster with no pvh-zfs = %v, want a refusal naming pvh-zfs", err)
+	}
+}
+
+// acceptOnce threads the mode through to the checks.
+func TestAcceptOnce_ThreadsTheZFSMode(t *testing.T) {
+	h, fakes := wholeHarness()
+	for _, n := range NodeNames {
+		fakes[n].answers["/nodes/"+n+"/disks/zfs"] = `[]`
+	}
+	open := func(context.Context) (*Harness, error) { return h, nil }
+	if err := acceptOnce(context.Background(), open, true); err == nil || !strings.Contains(err.Error(), "no pool pvhpool") {
+		t.Fatalf("acceptOnce(zfs=true) = %v", err)
+	}
+	if err := acceptOnce(context.Background(), open, false); err != nil {
+		t.Fatalf("acceptOnce(zfs=false) = %v", err)
+	}
+}
+
+// PVE's schema types active, enabled and shared as boolean; 9.3 prints 1/0 and
+// a later one may print true/false. Both read the same, through the one
+// decoding (outer.BoolFlag), and an omitted or false/0 shared is unshared.
+func TestAccept_ZFSStorageFlagsAcceptBothSpellings(t *testing.T) {
+	for name, answer := range map[string]string{
+		"numbers":             `{"active":1,"enabled":1,"type":"zfspool","shared":0}`,
+		"booleans":            `{"active":true,"enabled":true,"type":"zfspool","shared":false}`,
+		"booleans, no shared": `{"active":true,"enabled":true,"type":"zfspool"}`,
+		"mixed":               `{"active":true,"enabled":1,"type":"zfspool","shared":0}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, fakes := wholeHarness()
+			for _, n := range NodeNames {
+				fakes[n].answers["/nodes/"+n+"/storage/pvh-zfs/status"] = answer
+			}
+			if err := h.Accept(context.Background()); err != nil {
+				t.Fatalf("Accept: %v", err)
+			}
+		})
 	}
 }

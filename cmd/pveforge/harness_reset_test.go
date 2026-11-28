@@ -71,6 +71,9 @@ type grfake struct {
 	failSnapshot map[int]bool
 
 	acceptErr func(why string) error
+	// acceptMode records which acceptance seam each call used: "zfs" is
+	// harnessAccept (the default), "nozfs" is harnessAcceptNoZFS (--no-zfs).
+	acceptMode []string
 
 	// injectNewerAfterFirstRead makes the snapshot GET return an extra snapshot
 	// newer than golden on the SECOND+ read of a VM (C1): the first read (the
@@ -90,7 +93,7 @@ type grfake struct {
 
 func grDefaultVM(running bool, snaps []grsnap) *grvm {
 	return &grvm{
-		config:  `{"scsi0":"pveforge-harness:vm-disk-0,size=128G","tags":"pveforge-harness","cores":"8"}`,
+		config:  `{"scsi0":"pveforge-harness:vm-disk-0,size=128G","scsi1":"pveforge-harness:vm-disk-1,size=80G","tags":"pveforge-harness","cores":"8"}`,
 		running: running,
 		snaps:   snaps,
 	}
@@ -305,17 +308,21 @@ func newGRTest(t *testing.T, f *grfake) (rosterPath, home string) {
 	// fails the test it ran under.
 	t.Cleanup(func() { assertNoDestroy(t, f.writeLog()) })
 
-	saved := harnessAccept
-	t.Cleanup(func() { harnessAccept = saved })
-	harnessAccept = func(ctx context.Context, deadline time.Duration, why string) error {
-		f.mu.Lock()
-		fn := f.acceptErr
-		f.mu.Unlock()
-		if fn != nil {
-			return fn(why)
+	saved, savedNoZFS := harnessAccept, harnessAcceptNoZFS
+	t.Cleanup(func() { harnessAccept, harnessAcceptNoZFS = saved, savedNoZFS })
+	accept := func(mode string) func(context.Context, time.Duration, string) error {
+		return func(ctx context.Context, deadline time.Duration, why string) error {
+			f.mu.Lock()
+			fn := f.acceptErr
+			f.acceptMode = append(f.acceptMode, mode)
+			f.mu.Unlock()
+			if fn != nil {
+				return fn(why)
+			}
+			return nil
 		}
-		return nil
 	}
+	harnessAccept, harnessAcceptNoZFS = accept("zfs"), accept("nozfs")
 	return newTestRosterWithTLSTarget(t, srv, "h", pnode), home
 }
 
@@ -810,6 +817,74 @@ func TestReset_RefusedBeforeAnyChange(t *testing.T) {
 				t.Errorf("a refusal issued a write: %q", w)
 			}
 		})
+	}
+}
+
+// X8: the node VMs' data disk. By default (ZFS mode) each node VM (690, 691)
+// must carry scsi1 on the required storage, and any scsi1 that is present must
+// be on it; --no-zfs drops the first, never the second, and selects the
+// acceptance without the ZFS checks. Every refusal is before any write.
+func TestGoldenReset_DataDiskRule(t *testing.T) {
+	const on = `{"scsi0":"pveforge-harness:vm-disk-0","scsi1":"pveforge-harness:vm-disk-1,size=80G","tags":"pveforge-harness"}`
+	const noDisk = `{"scsi0":"pveforge-harness:vm-disk-0","tags":"pveforge-harness"}`
+	const elsewhere = `{"scsi0":"pveforge-harness:vm-disk-0","scsi1":"local-lvm:vm-disk-1","tags":"pveforge-harness"}`
+	const notAString = `{"scsi0":"pveforge-harness:vm-disk-0","scsi1":7,"tags":"pveforge-harness"}`
+	for _, verb := range []string{"golden", "reset"} {
+		for name, tc := range map[string]struct {
+			cfg    map[int]string
+			noZFS  bool
+			want   string // a refusal fragment; "" = success
+			accept string // the acceptance seam used on success
+		}{
+			"all disks present":                  {cfg: nil, want: "", accept: "zfs"},
+			"690 has no scsi1":                   {cfg: map[int]string{690: noDisk}, want: "VM 690: it has no scsi1"},
+			"691 has no scsi1":                   {cfg: map[int]string{691: noDisk}, want: "VM 691: it has no scsi1"},
+			"690 scsi1 is not a string":          {cfg: map[int]string{690: notAString}, want: "VM 690: it has no scsi1"},
+			"692 (the NFS VM) needs no scsi1":    {cfg: map[int]string{692: noDisk}, want: "", accept: "zfs"},
+			"690 scsi1 on another storage":       {cfg: map[int]string{690: elsewhere}, want: "VM 690: its data disk scsi1 is on 'local-lvm'"},
+			"692 scsi1 on another storage":       {cfg: map[int]string{692: elsewhere}, want: "VM 692: its data disk scsi1 is on 'local-lvm'"},
+			"no-zfs, node VMs without scsi1":     {cfg: map[int]string{690: noDisk, 691: noDisk}, noZFS: true, want: "", accept: "nozfs"},
+			"no-zfs, scsi1 still on the storage": {cfg: nil, noZFS: true, want: "", accept: "nozfs"},
+			"no-zfs does not excuse a wrong one": {cfg: map[int]string{691: elsewhere}, noZFS: true, want: "VM 691: its data disk scsi1 is on 'local-lvm'"},
+		} {
+			t.Run(verb+"/"+name, func(t *testing.T) {
+				f := grGoldenWorld()
+				if verb == "reset" {
+					f = grResetWorld()
+				}
+				for vmid, c := range tc.cfg {
+					f.vms[vmid].config = c
+				}
+				rosterPath, _ := newGRTest(t, f)
+				args := []string{"harness", verb, "--roster", rosterPath, "--storage", "pveforge-harness"}
+				if tc.noZFS {
+					args = append(args, "--no-zfs")
+				}
+				code, _, stderr := runRootArgs(append(args, "h")...)
+				if tc.want == "" {
+					if code != 0 {
+						t.Fatalf("exit %d stderr %q, want success", code, stderr)
+					}
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					if len(f.acceptMode) == 0 {
+						t.Fatal("no acceptance ran")
+					}
+					for _, m := range f.acceptMode {
+						if m != tc.accept {
+							t.Errorf("acceptance seams used %v, want only %q", f.acceptMode, tc.accept)
+						}
+					}
+					return
+				}
+				if code == 0 || !strings.Contains(stderr, tc.want) {
+					t.Fatalf("exit %d stderr %q, want a refusal containing %q", code, stderr, tc.want)
+				}
+				if w := f.writeLog(); len(w) != 0 {
+					t.Errorf("a refusal wrote %v", w)
+				}
+			})
+		}
 	}
 }
 

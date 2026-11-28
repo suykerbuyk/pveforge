@@ -38,6 +38,12 @@ var harnessAccept = func(ctx context.Context, deadline time.Duration, why string
 	return harness.Await(ctx, deadline, 30*time.Second, harness.AcceptOnce, func(int, error) {})
 }
 
+// harnessAcceptNoZFS is harnessAccept without the nested ZFS checks, the seam
+// golden/reset --no-zfs reaches (a build made without NODE_ZFS_GIB).
+var harnessAcceptNoZFS = func(ctx context.Context, deadline time.Duration, why string) error {
+	return harness.Await(ctx, deadline, 30*time.Second, harness.AcceptOnceNoZFS, func(int, error) {})
+}
+
 // resolveResetMinFreeGiB is the golden/reset free-space floor (gr_probe,
 // golden-reset.sh:126-128): $HARNESS_RESET_MIN_FREE_GIB else 48 — NOT the
 // probe's 520 (resolveMinFreeGiB knows only HARNESS_PROBE_MIN_FREE_GIB). A
@@ -84,15 +90,19 @@ func prepareHarnessReset(cmd *cobra.Command, targetID string) (*harnessResetSetu
 }
 
 // driver builds the reset driver, wiring the clock and the acceptance seam.
-func (s *harnessResetSetup) driver(cmd *cobra.Command, targetID, storage string, replace bool) *reset.Driver {
+func (s *harnessResetSetup) driver(cmd *cobra.Command, targetID, storage string, replace, noZFS bool) *reset.Driver {
 	return reset.New(s.client, s.cfg, reset.Params{
 		TargetID:   targetID,
 		Storage:    storage,
 		Replace:    replace,
+		NoZFS:      noZFS,
 		MinFreeGiB: s.min,
 		Home:       s.home,
 		Now:        time.Now,
 		Accept: func(ctx context.Context, deadline time.Duration, why string) error {
+			if noZFS {
+				return harnessAcceptNoZFS(ctx, deadline, why)
+			}
 			return harnessAccept(ctx, deadline, why)
 		},
 	})
@@ -102,6 +112,7 @@ func newHarnessGoldenCmd() *cobra.Command {
 	var (
 		storage string
 		replace bool
+		noZFS   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "golden <target-id>",
@@ -119,6 +130,7 @@ static layer; the three VMs are locked for the whole run.`,
 	resolveFormat := addOutputFlag(cmd)
 	cmd.Flags().StringVar(&storage, "storage", "", "the outer storage id (or $HARNESS_STORAGE)")
 	cmd.Flags().BoolVar(&replace, "replace-golden", false, "delete any existing golden first (never a mix of old and new)")
+	cmd.Flags().BoolVar(&noZFS, "no-zfs", false, "a build made without NODE_ZFS_GIB: no scsi1 required on the node VMs, no ZFS acceptance checks")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		format, err := resolveFormat()
 		if err != nil {
@@ -151,7 +163,7 @@ static layer; the three VMs are locked for the whole run.`,
 		}
 		defer release()
 
-		if err := setup.driver(cmd, args[0], storage, replace).Golden(cmd.Context()); err != nil {
+		if err := setup.driver(cmd, args[0], storage, replace, noZFS).Golden(cmd.Context()); err != nil {
 			return err
 		}
 		return kvjson.Render(cmd.OutOrStdout(), format, map[string]any{"target": args[0], "storage": storage, "result": "golden point taken"})
@@ -161,7 +173,10 @@ static layer; the three VMs are locked for the whole run.`,
 }
 
 func newHarnessResetCmd() *cobra.Command {
-	var storage string
+	var (
+		storage string
+		noZFS   bool
+	)
 	cmd := &cobra.Command{
 		Use:   "reset <target-id>",
 		Short: "Reset the nested harness to its golden point (690-692)",
@@ -177,6 +192,7 @@ three VMs are locked for the whole run.`,
 	addLockWaitFlag(cmd)
 	resolveFormat := addOutputFlag(cmd)
 	cmd.Flags().StringVar(&storage, "storage", "", "the outer storage id (or $HARNESS_STORAGE)")
+	cmd.Flags().BoolVar(&noZFS, "no-zfs", false, "a build made without NODE_ZFS_GIB: no scsi1 required on the node VMs, no ZFS acceptance checks")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		format, err := resolveFormat()
 		if err != nil {
@@ -207,7 +223,7 @@ three VMs are locked for the whole run.`,
 		}
 		defer release()
 
-		if err := setup.driver(cmd, args[0], storage, false).Reset(cmd.Context()); err != nil {
+		if err := setup.driver(cmd, args[0], storage, false, noZFS).Reset(cmd.Context()); err != nil {
 			return err
 		}
 		return kvjson.Render(cmd.OutOrStdout(), format, map[string]any{"target": args[0], "storage": storage, "result": "reset to " + "pvh-golden"})

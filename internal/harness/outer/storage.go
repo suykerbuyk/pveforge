@@ -68,6 +68,12 @@ func boolish(raw json.RawMessage) (val, ok bool) {
 	return false, false
 }
 
+// BoolFlag is boolish for callers outside this package (the nested acceptance
+// reads storage flags the same way): 1/true is (true, true), 0/false is
+// (false, true), anything else is ok=false. One decoding of PVE's boolean
+// storage flags, not a second parser.
+func BoolFlag(raw json.RawMessage) (val, ok bool) { return boolish(raw) }
+
 // intJSON reports a JSON token that is a non-negative INTEGER number as an
 // int64. A fraction (PVE occasionally reports a fractional `used`) is NOT an
 // integer: ok=false, so the caller treats it as an unexpected shape rather

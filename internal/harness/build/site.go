@@ -40,8 +40,11 @@ var (
 	reSourceISO = regexp.MustCompile(`^(/[A-Za-z0-9._+-]+)+\.iso$`)
 	reImage     = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(qcow2|raw)$`)
 	reContainer = regexp.MustCompile(`^[a-z0-9][a-z0-9./-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$`)
-	reSHA512    = regexp.MustCompile(`^[0-9a-f]{128}$`)
-	reLine      = regexp.MustCompile(`^([A-Z][A-Z0-9_]*)=(.*)$`) // env.sh:106
+	// reZFSGiB is NODE_ZFS_GIB's own pattern (env.sh HB_ZFSGIB_RE): exactly 0, or
+	// a positive count. reCount refuses 0.
+	reZFSGiB = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})$`)
+	reSHA512 = regexp.MustCompile(`^[0-9a-f]{128}$`)
+	reLine   = regexp.MustCompile(`^([A-Z][A-Z0-9_]*)=(.*)$`) // env.sh:106
 )
 
 // siteKeys is env.sh's HB_PATTERN, in no particular order; every key is
@@ -56,6 +59,7 @@ var siteKeys = []siteKey{
 	{"CONTAINER_IMAGE", reContainer}, {"PVE_KEYRING_SHA512", reSHA512},
 	{"NODE_CORES", reCount}, {"NODE_MEMORY_MIB", reCount}, {"NODE_DISK_GIB", reCount},
 	{"NFS_CORES", reCount}, {"NFS_MEMORY_MIB", reCount}, {"NFS_DATA_GIB", reCount},
+	{"NODE_ZFS_GIB", reZFSGiB},
 }
 
 func sitePattern(name string) *regexp.Regexp {

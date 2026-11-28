@@ -248,6 +248,7 @@ var bSiteKeys = map[string]string{
 	"CONTAINER_IMAGE": "debian:13", "PVE_KEYRING_SHA512": strings.Repeat("a", 128),
 	"NODE_CORES": "4", "NODE_MEMORY_MIB": "16384", "NODE_DISK_GIB": "128",
 	"NFS_CORES": "2", "NFS_MEMORY_MIB": "2048", "NFS_DATA_GIB": "200",
+	"NODE_ZFS_GIB": "80",
 }
 
 func writeSite(t *testing.T, home string, overrides map[string]string, omit string) {
@@ -367,6 +368,18 @@ func TestBuild_Full(t *testing.T) {
 	node := f.form(690)
 	if node.Get("scsi0") != "pveforge-harness:128" || node.Get("net0") != "virtio=02:00:00:00:00:90,bridge=vmbr0,firewall=0" {
 		t.Errorf("node 690 create fields wrong: scsi0=%q net0=%q", node.Get("scsi0"), node.Get("net0"))
+	}
+	// X8: each node gets the nested ZFS data disk, with its VMID's serial, and
+	// the boot order is still scsi0 (then the installer ISO): the data disk is
+	// never booted. The NFS VM's scsi1 is its own export disk, untouched.
+	for vmid, serial := range map[int]string{690: "pvhzfs690", 691: "pvhzfs691"} {
+		n := f.form(vmid)
+		if n.Get("scsi1") != "pveforge-harness:80,serial="+serial || n.Get("boot") != "order=scsi0;ide2" {
+			t.Errorf("VM %d: scsi1=%q boot=%q, want pveforge-harness:80,serial=%s and order=scsi0;ide2", vmid, n.Get("scsi1"), n.Get("boot"), serial)
+		}
+	}
+	if nfs.Get("scsi1") != "pveforge-harness:200" {
+		t.Errorf("nfs scsi1=%q, want its 200 GiB export disk", nfs.Get("scsi1"))
 	}
 	// result.txt + known_hosts pinned.
 	if s := buildSteps(t, home); !strings.Contains(s, "RESULT built 690 691 692") || !strings.Contains(s, "PASS pinned 192.0.2.90 192.0.2.91 192.0.2.92") {
@@ -605,5 +618,25 @@ func TestBuild_KnownHostsPreservedAndPrivate(t *testing.T) {
 	fi, _ := os.Stat(known)
 	if fi.Mode().Perm() != 0o600 {
 		t.Errorf("known_hosts mode = %o, want 600", fi.Mode().Perm())
+	}
+}
+
+// NODE_ZFS_GIB=0 builds the nodes without the data disk (a build without ZFS):
+// no scsi1 on either node, and the NFS VM's own scsi1 is still there. The key
+// is the ONLY thing that adds the disk (the wiring line, catalogue 12).
+func TestBuild_NoZFSDiskWhenTheKeyIsZero(t *testing.T) {
+	f := &bfake{}
+	rosterPath, home := newBuildTest(t, f)
+	writeSite(t, home, map[string]string{"NODE_ZFS_GIB": "0"}, "")
+	if code, _, stderr := runRootArgs("harness", "build", "--roster", rosterPath, "--created-file", harnessLedgerFile(t), "--storage", "pveforge-harness", "h"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	for _, vmid := range []int{690, 691} {
+		if got := f.form(vmid).Get("scsi1"); got != "" {
+			t.Errorf("VM %d: scsi1=%q with NODE_ZFS_GIB=0", vmid, got)
+		}
+	}
+	if f.form(692).Get("scsi1") != "pveforge-harness:200" {
+		t.Errorf("the NFS VM lost its export disk")
 	}
 }

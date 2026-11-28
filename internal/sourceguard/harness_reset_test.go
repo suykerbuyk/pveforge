@@ -96,7 +96,7 @@ func grWorld() grSpec {
 		args: []string{"--storage", "pveforge-harness"},
 	}
 	for _, v := range []int{690, 691, 692} {
-		s.resp[grKey("get", v, "config")] = fmt.Sprintf(`{"scsi0":"pveforge-harness:vm-%d-disk-0,size=128G","tags":"pveforge-harness","cores":"8"}`, v)
+		s.resp[grKey("get", v, "config")] = fmt.Sprintf(`{"scsi0":"pveforge-harness:vm-%d-disk-0,size=128G","scsi1":"pveforge-harness:vm-%d-disk-1,size=80G","tags":"pveforge-harness","cores":"8"}`, v, v)
 		s.resp[grKey("get", v, "snapshot")] = `[{"name":"early","snaptime":500},` + grGolden(1000, grOld, `,"parent":"early"`) + `,{"name":"t1","snaptime":2000,"parent":"pvh-golden"},{"name":"t2","snaptime":3000,"parent":"t1"},{"name":"current","parent":"t2","running":1}]`
 		s.resp[grKey("get", v, "status/current")] = `{"status":"stopped"}`
 		s.seq[grKey("get", v, "status/current")] = map[int]string{1: `{"status":"running"}`}
@@ -768,6 +768,76 @@ func TestGoldenReset_NeverDestroy(t *testing.T) {
 		}
 		if bytes.Contains(b, []byte("harness_vm_destroy")) || bytes.Contains(b, []byte("api delete")) {
 			t.Errorf("%s names a destroy", f)
+		}
+	}
+}
+
+// X8: the node VMs' data disk, in shell. By default (ZFS mode) each node VM
+// (690, 691) must carry scsi1 on the required storage and any scsi1 that is
+// present must be on it; --no-zfs drops the first, never the second, and
+// passes -no-zfs to acceptance. A refusal is before any write (and before the
+// first acceptance), exit 2. Mirrors cmd/pveforge TestGoldenReset_DataDiskRule
+// for the Go port.
+func TestGoldenReset_DataDiskRule(t *testing.T) {
+	const noDisk = `{"scsi0":"pveforge-harness:vm-%d-disk-0","tags":"pveforge-harness"}`
+	const elsewhere = `{"scsi0":"pveforge-harness:vm-%d-disk-0","scsi1":"local-lvm:vm-%d-disk-1","tags":"pveforge-harness"}`
+	const notAString = `{"scsi0":"pveforge-harness:vm-%d-disk-0","scsi1":7,"tags":"pveforge-harness"}`
+	cfg := func(tmpl string, v int) string { return strings.ReplaceAll(tmpl, "%d", fmt.Sprint(v)) }
+	for _, script := range []string{"golden.sh", "reset.sh"} {
+		for name, tc := range map[string]struct {
+			cfg    map[int]string
+			noZFS  bool
+			want   string // a refusal; "" = success
+			accept string // the acceptance's flags on success
+		}{
+			"all disks present":                  {cfg: nil, accept: "-deadline"},
+			"690 has no scsi1":                   {cfg: map[int]string{690: cfg(noDisk, 690)}, want: "VM 690: it has no scsi1"},
+			"691 has no scsi1":                   {cfg: map[int]string{691: cfg(noDisk, 691)}, want: "VM 691: it has no scsi1"},
+			"691 scsi1 is not a string":          {cfg: map[int]string{691: cfg(notAString, 691)}, want: "VM 691: it has no scsi1"},
+			"692 needs no scsi1":                 {cfg: map[int]string{692: cfg(noDisk, 692)}, accept: "-deadline"},
+			"690 scsi1 on another storage":       {cfg: map[int]string{690: cfg(elsewhere, 690)}, want: "VM 690: its data disk scsi1 is on 'local-lvm'"},
+			"692 scsi1 on another storage":       {cfg: map[int]string{692: cfg(elsewhere, 692)}, want: "VM 692: its data disk scsi1 is on 'local-lvm'"},
+			"no-zfs without scsi1":               {cfg: map[int]string{690: cfg(noDisk, 690), 691: cfg(noDisk, 691)}, noZFS: true, accept: "-no-zfs"},
+			"no-zfs, scsi1 present":              {cfg: nil, noZFS: true, accept: "-no-zfs"},
+			"no-zfs does not excuse a wrong one": {cfg: map[int]string{691: cfg(elsewhere, 691)}, noZFS: true, want: "VM 691: its data disk scsi1 is on 'local-lvm'"},
+		} {
+			t.Run(script+"/"+name, func(t *testing.T) {
+				s := grWorld()
+				if script == "golden.sh" {
+					s = goldenWorld()
+				}
+				for v, c := range tc.cfg {
+					s.resp[grKey("get", v, "config")] = c
+				}
+				if tc.noZFS {
+					s.args = append(s.args, "--no-zfs")
+				}
+				r := runGR(t, script, s)
+				if tc.want != "" {
+					grExpect(t, r, 2, nil, []string{}, tc.want)
+					return
+				}
+				if r.code != 0 || len(r.accepts) == 0 {
+					t.Fatalf("exit %d, acceptances %q\n%s", r.code, r.accepts, r.stderr)
+				}
+				for _, a := range r.accepts {
+					if !strings.HasPrefix(a, "-deadline ") || strings.Contains(a, "-no-zfs") != tc.noZFS {
+						t.Errorf("acceptance args %q, want -no-zfs present=%v", a, tc.noZFS)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestGoldenReset_NoZFSUsage(t *testing.T) {
+	// --no-zfs is accepted by both scripts and named in their usage line.
+	for _, script := range []string{"golden.sh", "reset.sh"} {
+		s := grWorld()
+		s.args = append(s.args, "--force")
+		r := runGR(t, script, s)
+		if r.code != 2 || !strings.Contains(r.stderr, "[--no-zfs]") {
+			t.Errorf("%s: exit %d, stderr %q, want a usage naming [--no-zfs]", script, r.code, r.stderr)
 		}
 	}
 }

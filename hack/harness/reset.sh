@@ -3,7 +3,7 @@
 # (pveforge-harness-golden-reset), under D11's standing authority: 690-692
 # only, through the pool token only. Run through unlock.sh:
 #
-#   hack/harness/unlock.sh run -- hack/harness/reset.sh --storage <id>
+#   hack/harness/unlock.sh run -- hack/harness/reset.sh --storage <id> [--no-zfs]
 #
 # 1. The capability probe's static layer on the storage (its own process).
 # 2. Every check before anything changes: each VM's system disk on the
@@ -32,7 +32,11 @@ while [ "$#" -gt 0 ]; do
 		storage=$2
 		shift 2
 		;;
-	*) _harness_die 2 "unknown argument '$1' (usage: reset.sh --storage <id>)" ;;
+	--no-zfs)
+		GR_NO_ZFS=1
+		shift
+		;;
+	*) _harness_die 2 "unknown argument '$1' (usage: reset.sh --storage <id> [--no-zfs])" ;;
 	esac
 done
 # With no --storage flag, default to the site file's OUTER_STORAGE (resolved by

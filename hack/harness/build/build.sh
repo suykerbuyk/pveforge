@@ -369,10 +369,14 @@ sshkeys=$("$HARNESS_TOOL_JQ" -rn --arg k "$pub" '$k | @uri') || _harness_die 2 "
 node_params() { # vmid
 	"$HARNESS_TOOL_JQ" -cn --arg name "${NAME[$1]}" --arg cores "${HB[NODE_CORES]}" --arg mem "${HB[NODE_MEMORY_MIB]}" \
 		--arg disk "$S:${HB[NODE_DISK_GIB]}" --arg iso "local:iso/${NAME[$1]}-auto.iso,media=cdrom" \
-		--arg net "virtio=${MAC[$1]},bridge=vmbr0,firewall=0" '{
+		--arg net "virtio=${MAC[$1]},bridge=vmbr0,firewall=0" \
+		--arg zfs "${HB[NODE_ZFS_GIB]}" --arg storage "$S" --arg vmid "$1" '{
 		name: $name, ostype: "l26", cpu: "host", cores: $cores, memory: $mem,
 		bios: "seabios", scsihw: "virtio-scsi-single", scsi0: $disk, ide2: $iso,
-		net0: $net, boot: "order=scsi0;ide2"}'
+		net0: $net, boot: "order=scsi0;ide2"}
+		# The nested ZFS data disk, only when NODE_ZFS_GIB is non-zero. It is never
+		# in the boot order, and its serial is how zfs.sh finds it.
+		+ (if $zfs == "0" then {} else {scsi1: ($storage + ":" + $zfs + ",serial=pvhzfs" + $vmid)} end)'
 }
 nfs_params() {
 	"$HARNESS_TOOL_JQ" -cn --arg name "${NAME[${VMIDS[2]}]}" --arg cores "${HB[NFS_CORES]}" --arg mem "${HB[NFS_MEMORY_MIB]}" \

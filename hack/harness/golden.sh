@@ -2,13 +2,16 @@
 # hack/harness/golden.sh: take the nested harness's golden point
 # (pveforge-harness-golden-reset). Run through unlock.sh:
 #
-#   hack/harness/unlock.sh run -- hack/harness/golden.sh --storage <id> [--replace-golden]
+#   hack/harness/unlock.sh run -- hack/harness/golden.sh --storage <id> [--replace-golden] [--no-zfs]
 #
 # 1. The capability probe's static layer on the storage (its own process).
 # 2. Every check before anything changes: each VM's system disk on the
 #    storage, no lock, no pvh-golden yet (--replace-golden deletes an
-#    existing one, after the shutdown), and the nested cluster accepted: a
-#    golden point is never taken of a broken cluster.
+#    existing one, after the shutdown), the nested ZFS data disk (scsi1) on
+#    each node VM on the storage, and the nested cluster accepted, pvh-zfs and
+#    pvhpool included: a golden point is never taken of a broken cluster, nor
+#    of a build whose pvhpool has no disk behind it. --no-zfs is for a build
+#    made without NODE_ZFS_GIB: it drops both ZFS requirements.
 # 3. A graceful shutdown, nodes before storage (691, 690, 692), each VM
 #    then read as stopped.
 # 4. With --replace-golden, every old pvh-golden is deleted first, and "no
@@ -37,7 +40,11 @@ while [ "$#" -gt 0 ]; do
 		replace=1
 		shift
 		;;
-	*) _harness_die 2 "unknown argument '$1' (usage: golden.sh --storage <id> [--replace-golden])" ;;
+	--no-zfs)
+		GR_NO_ZFS=1
+		shift
+		;;
+	*) _harness_die 2 "unknown argument '$1' (usage: golden.sh --storage <id> [--replace-golden] [--no-zfs])" ;;
 	esac
 done
 # With no --storage flag, default to the site file's OUTER_STORAGE (resolved by

@@ -23,6 +23,9 @@ for gr_tool in date go; do
 done
 unset gr_tool gr_tool_path
 
+# --no-zfs (golden.sh, reset.sh): a build made without NODE_ZFS_GIB. Set by the
+# caller's argument loop before gr_check_vm and gr_accept run.
+GR_NO_ZFS=0
 GR_EVID=
 GR_STAMP=
 # Every golden's description is this prefix and its run's stamp.
@@ -116,9 +119,10 @@ gr_accept_bin() {
 
 # gr_accept waits for the nested cluster to be whole, up to deadline.
 gr_accept() { # deadline why
-	local rc=0
+	local rc=0 args=(-deadline "$1")
+	[ "$GR_NO_ZFS" = 0 ] || args+=(-no-zfs)
 	gr_say "accept ($2): waiting up to $1 for the nested cluster"
-	"$GR_ACCEPT" -deadline "$1" 2>>"$GR_EVID/accept.log" || rc=$?
+	"$GR_ACCEPT" "${args[@]}" 2>>"$GR_EVID/accept.log" || rc=$?
 	[ "$rc" = 0 ] || gr_fail "$rc" "accept ($2): the nested cluster was not accepted (exit $rc); see accept.log"
 	gr_step "accepted ($2)"
 }
@@ -159,15 +163,24 @@ gr_snapshots() { # vmid
 }
 
 # gr_check_vm is every check made before anything changes, for one VM: its
-# system disk is on the required storage, and it holds no lock (lib cannot
+# system disk is on the required storage, its data disk scsi1 (when it has
+# one) is on the required storage too, a node VM (the first two) has one
+# unless --no-zfs (pvhpool lives on it), and it holds no lock (lib cannot
 # clear one; lock is a refused field).
 gr_check_vm() { # vmid
-	local vmid=$1 cfg disk lock
+	local vmid=$1 cfg disk disk1 lock
 	cfg=$(gr_config "$vmid") || _harness_die $? "reading VM $vmid's config failed"
 	gr_evidence "config-$vmid.json" "$cfg"
 	disk=$("$HARNESS_TOOL_JQ" -r '.scsi0 // "" | if type == "string" then . else "" end' <<<"$cfg") || _harness_die 1 "VM $vmid: cannot read scsi0"
 	[ "${disk%%:*}" = "$HARNESS_STORAGE" ] ||
 		_harness_die 2 "VM $vmid: its system disk is on '${disk%%:*}', not the required storage $HARNESS_STORAGE"
+	disk1=$("$HARNESS_TOOL_JQ" -r '.scsi1 // "" | if type == "string" then . else "" end' <<<"$cfg") || _harness_die 1 "VM $vmid: cannot read scsi1"
+	if [ -z "$disk1" ] && [ "$GR_NO_ZFS" = 0 ] && { [ "$vmid" = "${GR_VMIDS[0]}" ] || [ "$vmid" = "${GR_VMIDS[1]}" ]; }; then
+		_harness_die 2 "VM $vmid: it has no scsi1, the nested ZFS data disk (pvhpool lives on it); a build made without NODE_ZFS_GIB needs --no-zfs"
+	fi
+	if [ -n "$disk1" ] && [ "${disk1%%:*}" != "$HARNESS_STORAGE" ]; then
+		_harness_die 2 "VM $vmid: its data disk scsi1 is on '${disk1%%:*}', not the required storage $HARNESS_STORAGE"
+	fi
 	lock=$("$HARNESS_TOOL_JQ" -r '.lock // "" | tostring' <<<"$cfg") || _harness_die 1 "VM $vmid: cannot read its lock"
 	[ -z "$lock" ] ||
 		_harness_die 2 "VM $vmid holds lock '$lock'; lib cannot clear it. Operator ask: qm unlock $vmid on $HARNESS_NODE, as root"

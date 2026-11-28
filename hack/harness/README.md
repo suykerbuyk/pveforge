@@ -25,7 +25,7 @@ operator types it, at D5's G4. No step uses 1Password.
 
 The steps that run pveforge also need `PVEFORGE_BIN`, the absolute path of the
 pveforge binary: D5's verify-token.sh, the probe, build, nested, golden and
-reset. prepare-iso.sh, cluster.sh and D5's verify-root.sh don't run pveforge. The steps that read
+reset. prepare-iso.sh, cluster.sh, zfs.sh and D5's verify-root.sh don't run pveforge. The steps that read
 the nested cluster also need
 `PVEFORGE_HARNESS_OUTER_ROSTERS`, which lists the outer rosters, since the
 guard refuses any overlap with them. golden.sh and reset.sh need
@@ -110,9 +110,10 @@ under `~/.config/pveforge/harness-evidence/`, which is never overwritten.
 | 4 | The three VMs | `unlock.sh run -- hack/harness/build/build.sh --storage <id>` | Implementor | `PVEFORGE_ROSTER_PASSPHRASE` | `pveforge-harness-build` |
 | 5 | The nested cluster `pvh` | `unlock.sh run -- hack/harness/build/cluster.sh` | Implementor | `PVEFORGE_HARNESS_NESTED_ROOT_PASSWORD` (sent over ssh, on stdin, for n2's join) | `pveforge-harness-build` |
 | 6 | The nested bootstrap (the roster `harness-nested.toml`, targets pvh-n1 and pvh-n2) | `unlock.sh run -- hack/harness/nested.sh bootstrap` | Implementor | `PVEFORGE_HARNESS_NESTED_ROOT_PASSWORD` (put in the bootstrap child's environment only, as `PVEFORGE_PVE_PASSWORD`), `PVEFORGE_ROSTER_PASSPHRASE` | `pveforge-harness-golden-reset` |
+| 6a | The nested ZFS: zpool `pvhpool` on each node's data disk, and the cluster storage `pvh-zfs` | `unlock.sh run -- hack/harness/build/zfs.sh [--vmid-low N]` (needs `NODE_ZFS_GIB` non-zero in `harness-build.env`; no secret is read, so it also runs without `unlock.sh`) | Implementor | none | `pveforge-harness-x8-nested-zfs-storage` |
 | 7 | The nested bridge `pvhbr1` | `unlock.sh run -- hack/harness/nested.sh bridge` | Implementor | `PVEFORGE_ROSTER_PASSPHRASE` | `pveforge-harness-golden-reset` |
-| 8 | The golden point | `unlock.sh run -- hack/harness/golden.sh --storage <id>` | Implementor | `PVEFORGE_ROSTER_PASSPHRASE` | `pveforge-harness-golden-reset` |
-| 9 | Reset, as often as needed | `unlock.sh run -- hack/harness/reset.sh --storage <id>` | Implementor, under D11's standing authority: 690–692 only, through the pool token only | `PVEFORGE_ROSTER_PASSPHRASE` | `pveforge-harness-golden-reset` |
+| 8 | The golden point | `unlock.sh run -- hack/harness/golden.sh --storage <id> [--no-zfs]` | Implementor | `PVEFORGE_ROSTER_PASSPHRASE` | `pveforge-harness-golden-reset` |
+| 9 | Reset, as often as needed | `unlock.sh run -- hack/harness/reset.sh --storage <id> [--no-zfs]` | Implementor, under D11's standing authority: 690–692 only, through the pool token only | `PVEFORGE_ROSTER_PASSPHRASE` | `pveforge-harness-golden-reset` |
 
 Each step relies on the ones before it:
 
@@ -149,6 +150,21 @@ Each step relies on the ones before it:
   2. Rerun step 6, then step 7.
   3. Retake the golden point (step 8), with `--replace-golden` if a golden
      exists already.
+- **6a:** zfs.sh needs steps 4 and 5 (the cluster must exist: it registers
+  `pvh-zfs` cluster-wide from n1; it does not need step 6). `build.sh` gives pvh-n1 and pvh-n2 a second
+  disk, `scsi1`, `NODE_ZFS_GIB` GiB (0 means none) on the outer storage, with
+  `serial=pvhzfs<vmid>` and never in the boot order. zfs.sh finds that disk by
+  its serial's by-id path and nothing else, and refuses (never falls back to
+  another name) when the path is absent, the udev serial differs, the device
+  is the installer disk, an LVM PV, mounted, the wrong size, or carries a
+  signature or partition (unless `pvhpool` is already on exactly that device).
+  It prints what it resolved before it creates anything. The storage is
+  `zfspool`, `pool pvhpool`, `--nodes pvh-n1,pvh-n2` and **not shared**.
+  Before taking a golden of a build made this way, reboot both nodes WITHOUT
+  running zfs.sh and read `zpool status pvhpool` over ssh: that, not the API
+  (the API status does not import the pool), is the proof the pool comes back.
+  An existing build made before this key existed has no `NODE_ZFS_GIB` in its
+  site file, which `env.sh` refuses; add the line (`0` for a build with no ZFS).
 - **7:** acceptance (`cmd/pveforge-harness-accept`, through the guard of
   `pveforge-harness-guard`) must pass before either bridge is made.
 - **8:** golden.sh needs a passing acceptance before it shuts anything down,
@@ -156,6 +172,20 @@ Each step relies on the ones before it:
   `--replace-golden` retakes all three goldens as one point.
 - **9:** reset.sh refuses unless all three goldens carry golden.sh's one
   run stamp.
+- **8 and 9, with ZFS:** unless `--no-zfs`, golden.sh and reset.sh refuse a
+  node VM (690, 691) with no `scsi1`, and any `scsi1` not on the required
+  storage, before changing anything, and acceptance also requires `pvh-zfs`
+  (zfspool, active, enabled, not shared, pool `pvhpool`) and `pvhpool` ONLINE
+  in `/nodes/<n>/disks/zfs` on both nodes. The outer rollback restores the
+  nested pool wholesale, so nothing inside a node is rolled back by hand.
+  **`golden.sh --replace-golden` is a destructive cutover of all three
+  goldens (690, 691 AND 692):** it deletes the old ones before taking the new,
+  so a failure leaves some or all without a golden; read its evidence, and
+  rebuild from step 4 if a VM is damaged.
+- **Rollback and an added disk:** PVE's rollback to a golden taken before a
+  disk was added does not free that disk: it becomes `unusedN` in the VM's
+  config. Delete the `unusedN` key the rollback wrote (read it from the
+  config; never assume `unused0`).
 
 Common to every script: `lib.sh` (`pveforge-harness-script-base`) is the only
 path to the outer cluster. How a script behaves on failure varies:

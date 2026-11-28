@@ -57,10 +57,15 @@ var stampRE = mustStampRE()
 
 // Params are the golden/reset verbs' inputs.
 type Params struct {
-	TargetID   string
-	Storage    string
-	Replace    bool // golden only: --replace-golden
-	MinFreeGiB int  // the reset free-space floor (resolved by the command)
+	TargetID string
+	Storage  string
+	Replace  bool // golden only: --replace-golden
+	// NoZFS is --no-zfs: a build made without NODE_ZFS_GIB. By default the two
+	// node VMs (690, 691) must carry the nested ZFS data disk scsi1 on the
+	// required storage, and acceptance includes the ZFS checks; NoZFS drops
+	// both (a scsi1 that IS present must still be on the required storage).
+	NoZFS      bool
+	MinFreeGiB int // the reset free-space floor (resolved by the command)
 	Home       string
 
 	// Now is the run clock, read ONCE per run (one stamp for all three VMs,
@@ -319,7 +324,10 @@ func (d *Driver) reset(ctx context.Context) error {
 // ---- per-VM checks ------------------------------------------------------
 
 // checkVM is gr_check_vm (golden-reset.sh:159-169): the system disk on the
-// required storage, and no lock. A non-string / absent scsi0 or lock reads as
+// required storage, and no lock; and (X8) the data disk scsi1: any scsi1 that
+// is present is on the required storage, and in the default (ZFS) mode a node
+// VM (VMIDs[0], VMIDs[1]) must have one, so a golden is never taken of, and a
+// reset never rolls back, a build whose pvhpool has no disk behind it. A non-string / absent scsi0 or lock reads as
 // "" (fail-closed). NOT outer.Guard (that checks pool/node/tag, not scsi0/lock).
 func (d *Driver) checkVM(ctx context.Context, vmid int) error {
 	raw, err := d.client.RawRequest(ctx, http.MethodGet, outer.VMPath(d.cfg.Node, vmid, "config"), nil)
@@ -329,6 +337,7 @@ func (d *Driver) checkVM(ctx context.Context, vmid int) error {
 	d.evidence(fmt.Sprintf("config-%d.json", vmid), raw)
 	var conf struct {
 		Scsi0 string `json:"scsi0"`
+		Scsi1 string `json:"scsi1"`
 		Lock  string `json:"lock"`
 	}
 	_ = json.Unmarshal(raw, &conf) // a non-string field → "" (fail-closed)
@@ -338,6 +347,18 @@ func (d *Driver) checkVM(ctx context.Context, vmid int) error {
 	}
 	if store != d.p.Storage {
 		return d.refuse(ctx, fmt.Sprintf("VM %d: its system disk is on '%s', not the required storage %s", vmid, store, d.p.Storage))
+	}
+	if conf.Scsi1 == "" && !d.p.NoZFS && (vmid == VMIDs[0] || vmid == VMIDs[1]) {
+		return d.refuse(ctx, fmt.Sprintf("VM %d: it has no scsi1, the nested ZFS data disk (pvhpool lives on it); a build made without NODE_ZFS_GIB needs --no-zfs", vmid))
+	}
+	if conf.Scsi1 != "" {
+		store1 := conf.Scsi1
+		if i := strings.IndexByte(store1, ':'); i >= 0 {
+			store1 = store1[:i]
+		}
+		if store1 != d.p.Storage {
+			return d.refuse(ctx, fmt.Sprintf("VM %d: its data disk scsi1 is on '%s', not the required storage %s", vmid, store1, d.p.Storage))
+		}
 	}
 	if conf.Lock != "" {
 		return d.refuse(ctx, fmt.Sprintf("VM %d holds lock '%s'; lib cannot clear it. Operator ask: qm unlock %d on %s, as root", vmid, conf.Lock, vmid, d.cfg.Node))

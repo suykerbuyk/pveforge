@@ -351,8 +351,8 @@ const sshkeysURI = "ssh-ed25519%20AAAAC3NzaC1lZDI1NTE5AAAAIFakeNestedKeyFakeNest
 
 var (
 	bCreate = map[string]string{
-		"690": `vm create qa-pve-07-harness 690 --roster R --json {"name":"pvh-n1","ostype":"l26","cpu":"host","cores":"4","memory":"16384","bios":"seabios","scsihw":"virtio-scsi-single","scsi0":"pveforge-harness:128","ide2":"local:iso/pvh-n1-auto.iso,media=cdrom","net0":"virtio=02:00:00:00:00:90,bridge=vmbr0,firewall=0","boot":"order=scsi0;ide2","pool":"pveforge-harness"}`,
-		"691": `vm create qa-pve-07-harness 691 --roster R --json {"name":"pvh-n2","ostype":"l26","cpu":"host","cores":"4","memory":"16384","bios":"seabios","scsihw":"virtio-scsi-single","scsi0":"pveforge-harness:128","ide2":"local:iso/pvh-n2-auto.iso,media=cdrom","net0":"virtio=02:00:00:00:00:91,bridge=vmbr0,firewall=0","boot":"order=scsi0;ide2","pool":"pveforge-harness"}`,
+		"690": `vm create qa-pve-07-harness 690 --roster R --json {"name":"pvh-n1","ostype":"l26","cpu":"host","cores":"4","memory":"16384","bios":"seabios","scsihw":"virtio-scsi-single","scsi0":"pveforge-harness:128","ide2":"local:iso/pvh-n1-auto.iso,media=cdrom","net0":"virtio=02:00:00:00:00:90,bridge=vmbr0,firewall=0","boot":"order=scsi0;ide2","scsi1":"pveforge-harness:80,serial=pvhzfs690","pool":"pveforge-harness"}`,
+		"691": `vm create qa-pve-07-harness 691 --roster R --json {"name":"pvh-n2","ostype":"l26","cpu":"host","cores":"4","memory":"16384","bios":"seabios","scsihw":"virtio-scsi-single","scsi0":"pveforge-harness:128","ide2":"local:iso/pvh-n2-auto.iso,media=cdrom","net0":"virtio=02:00:00:00:00:91,bridge=vmbr0,firewall=0","boot":"order=scsi0;ide2","scsi1":"pveforge-harness:80,serial=pvhzfs691","pool":"pveforge-harness"}`,
 		"692": `vm create qa-pve-07-harness 692 --roster R --json {"name":"pvh-nfs","ostype":"l26","cpu":"host","cores":"2","memory":"2048","bios":"seabios","scsihw":"virtio-scsi-single","scsi0":"pveforge-harness:0,import-from=local:import/debian-13-genericcloud-amd64.qcow2","scsi1":"pveforge-harness:200","ide2":"pveforge-harness:cloudinit","net0":"virtio=02:00:00:00:00:92,bridge=vmbr0,firewall=0","boot":"order=scsi0","agent":"1","ipconfig0":"ip=192.0.2.92/24,gw=192.0.2.1","nameserver":"192.0.2.53","searchdomain":"pvh.example.invalid","ciuser":"pvh","sshkeys":"` + sshkeysURI + `","pool":"pveforge-harness"}`,
 	}
 	bTag    = func(v string) string { return bCall("put", v+"/config", "--data tags=pveforge-harness") }
@@ -513,6 +513,13 @@ func TestBuild_SiteFile(t *testing.T) {
 		"n1 at the resolver": {func(t *testing.T) string { return exampleEnv(t, "N1_IP=192.0.2.53") }, 0, "N1_IP and DNS are both 192.0.2.53"},
 		"a shared MAC":       {func(t *testing.T) string { return exampleEnv(t, "NFS_MAC=02:00:00:00:00:91") }, 0, "N2_MAC and NFS_MAC are both 02:00:00:00:00:91"},
 		"a zero size":        {func(t *testing.T) string { return exampleEnv(t, "NODE_DISK_GIB=0") }, 0, "NODE_DISK_GIB='0' is not a valid value"},
+		// NODE_ZFS_GIB is required and has its own pattern: exactly 0, or a positive count.
+		"no ZFS size":          {func(t *testing.T) string { return strings.Replace(exampleEnv(t), "NODE_ZFS_GIB=80\n", "", 1) }, 0, "NODE_ZFS_GIB is missing"},
+		"an empty ZFS size":    {func(t *testing.T) string { return exampleEnv(t, "NODE_ZFS_GIB=") }, 0, "NODE_ZFS_GIB='' is not a valid value"},
+		"a padded ZFS size":    {func(t *testing.T) string { return exampleEnv(t, "NODE_ZFS_GIB=01") }, 0, "NODE_ZFS_GIB='01' is not a valid value"},
+		"a negative ZFS size":  {func(t *testing.T) string { return exampleEnv(t, "NODE_ZFS_GIB=-1") }, 0, "NODE_ZFS_GIB='-1' is not a valid value"},
+		"a ZFS size with unit": {func(t *testing.T) string { return exampleEnv(t, "NODE_ZFS_GIB=80G") }, 0, "NODE_ZFS_GIB='80G' is not a valid value"},
+		"a huge ZFS size":      {func(t *testing.T) string { return exampleEnv(t, "NODE_ZFS_GIB=1000000") }, 0, "NODE_ZFS_GIB='1000000' is not a valid value"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := buildHome{env: tc.env(t)}
@@ -1581,4 +1588,26 @@ func TestRunProbe_BudgetBoundsTheRun(t *testing.T) {
 	if r.code != -1 {
 		t.Fatalf("exit %d after %v with a 300 ms budget, want -1 (cut off)\n%s", r.code, time.Since(start), r.stderr)
 	}
+}
+
+// X8: NODE_ZFS_GIB=0 builds the nodes WITHOUT the data disk, and the only
+// difference from the full build is those two scsi1 fields. The key is what
+// adds the disk (catalogue 12: the wiring line is pinned through the script).
+func TestBuild_NoZFSDiskWhenTheKeyIsZero(t *testing.T) {
+	s := buildWorld(t, buildHome{env: exampleEnv(t, "NODE_ZFS_GIB=0"), tcp: map[string]string{"192.0.2.90_8006": "4", "192.0.2.92_22": "2"}})
+	r := runProbe(t, s)
+	if r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.stderr)
+	}
+	var want []string
+	for _, w := range bFull {
+		for _, v := range []string{"690", "691"} {
+			w = strings.Replace(w, `,"scsi1":"pveforge-harness:80,serial=pvhzfs`+v+`"`, "", 1)
+		}
+		want = append(want, w)
+	}
+	if strings.Join(want, "\n") == strings.Join(bFull, "\n") {
+		t.Fatal("the expected writes did not change: the fixture has no scsi1 to strip")
+	}
+	equalCalls(t, "writes", r.writes(), want)
 }

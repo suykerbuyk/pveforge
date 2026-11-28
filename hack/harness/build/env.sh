@@ -46,6 +46,9 @@ declare -A HB_PATTERN=(
 	[PVE_KEYRING_SHA512]='^[0-9a-f]{128}$'
 	[NODE_CORES]=count [NODE_MEMORY_MIB]=count [NODE_DISK_GIB]=count
 	[NFS_CORES]=count [NFS_MEMORY_MIB]=count [NFS_DATA_GIB]=count
+	# The nested ZFS data disk (GiB) on pvh-n1 and pvh-n2: 0 means none. Its own
+	# pattern, because HB_COUNT_RE refuses 0.
+	[NODE_ZFS_GIB]=zfsgib
 )
 readonly -A HB_PATTERN
 readonly HB_IP_RE='^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'
@@ -53,6 +56,8 @@ readonly HB_IP_RE='^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]
 # lowercase: it never collides with a vendor's.
 readonly HB_MAC_RE='^[0-9a-f][26ae](:[0-9a-f]{2}){5}$'
 readonly HB_COUNT_RE='^[1-9][0-9]{0,5}$'
+# Exactly 0, or a positive count with no leading zero.
+readonly HB_ZFSGIB_RE='^(0|[1-9][0-9]{0,5})$'
 readonly HB_USER_RE='^[a-z_][a-z0-9_-]{0,31}$'
 
 declare -A HB=()
@@ -112,6 +117,7 @@ hb_read_env() {
 		ip) pat=$HB_IP_RE ;;
 		mac) pat=$HB_MAC_RE ;;
 		count) pat=$HB_COUNT_RE ;;
+		zfsgib) pat=$HB_ZFSGIB_RE ;;
 		user) pat=$HB_USER_RE ;;
 		esac
 		[[ $value =~ $pat ]] || hb_die 2 "$f:$n: $key='$value' is not a valid value"

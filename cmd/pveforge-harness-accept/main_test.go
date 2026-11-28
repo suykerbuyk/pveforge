@@ -157,3 +157,23 @@ func TestRun_ASignalDecidesTheStatusUnderAnyDeliveryOrder(t *testing.T) {
 		}
 	}
 }
+
+// -no-zfs selects the no-ZFS attempt and the default does not: the flag is the
+// only way golden.sh/reset.sh --no-zfs reach acceptance, and a flag that
+// parsed but chose the same attempt would leave --no-zfs a no-op (catalogue 12).
+func TestRun_NoZFSSelectsTheNoZFSAttempt(t *testing.T) {
+	saved := noZFSAttempt
+	t.Cleanup(func() { noZFSAttempt = saved })
+	var which []string
+	noZFSAttempt = func(context.Context) error { which = append(which, "nozfs"); return nil }
+	def := func(context.Context) error { which = append(which, "default"); return nil }
+	for _, args := range [][]string{{"-deadline", "1s", "-every", "1ms"}, {"-deadline", "1s", "-every", "1ms", "-no-zfs"}} {
+		var errOut bytes.Buffer
+		if code := run(context.Background(), args, &errOut, def); code != 0 {
+			t.Fatalf("%q: exit %d\n%s", args, code, errOut.String())
+		}
+	}
+	if len(which) != 2 || which[0] != "default" || which[1] != "nozfs" {
+		t.Fatalf("attempts = %v, want [default nozfs]", which)
+	}
+}

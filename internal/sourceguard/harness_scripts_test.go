@@ -187,11 +187,11 @@ func gitIndexModes(t *testing.T, root string, paths []string) (modes map[string]
 
 func TestHarnessReadme_ScriptsItRunsAreExecutable(t *testing.T) {
 	scripts := harnessReadmeScripts(t)
-	// Anti-vacuity: the README's steps run eight scripts (unlock.sh, the
-	// probe, prepare-iso, build, cluster, nested, golden and reset); a
+	// Anti-vacuity: the README's steps run nine scripts (unlock.sh, the
+	// probe, prepare-iso, build, cluster, nested, zfs, golden and reset); a
 	// parser that found fewer would check too little.
-	if len(scripts) != 8 {
-		t.Fatalf("found %d scripts the harness README runs, want 8: %q", len(scripts), scripts)
+	if len(scripts) != 9 {
+		t.Fatalf("found %d scripts the harness README runs, want 9: %q", len(scripts), scripts)
 	}
 	modes, inGit := gitIndexModes(t, "../..", scripts)
 	for _, s := range scripts {

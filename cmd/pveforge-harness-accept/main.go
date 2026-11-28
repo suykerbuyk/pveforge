@@ -5,7 +5,10 @@
 // shared storage active and each node's own status. Every attempt is whole,
 // Open included, and attempts repeat until one passes or the deadline.
 //
-// Usage: pveforge-harness-accept [-deadline 15m] [-every 30s]
+// Usage: pveforge-harness-accept [-deadline 15m] [-every 30s] [-no-zfs]
+//
+// -no-zfs skips the nested ZFS checks (pvh-zfs, pvhpool), for a build made
+// without NODE_ZFS_GIB; golden.sh and reset.sh pass it for their --no-zfs.
 //
 // It is built and run by hack/harness/golden.sh and reset.sh, with the
 // environment Open requires (PVEFORGE_HARNESS_ROSTER,
@@ -37,6 +40,9 @@ var (
 	stopSignals   = signal.Stop
 )
 
+// noZFSAttempt is the attempt -no-zfs selects; a test replaces it.
+var noZFSAttempt = harness.AcceptOnceNoZFS
+
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr, harness.AcceptOnce))
 }
@@ -47,12 +53,16 @@ func run(ctx context.Context, args []string, stderr io.Writer, attempt func(cont
 	fs.SetOutput(stderr)
 	deadline := fs.Duration("deadline", 15*time.Minute, "give up after this long")
 	every := fs.Duration("every", 30*time.Second, "wait this long between attempts")
+	noZFS := fs.Bool("no-zfs", false, "skip the nested ZFS checks (a build without NODE_ZFS_GIB)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 || *deadline <= 0 || *every <= 0 {
-		fmt.Fprintln(stderr, "usage: pveforge-harness-accept [-deadline 15m] [-every 30s] (both positive)")
+		fmt.Fprintln(stderr, "usage: pveforge-harness-accept [-deadline 15m] [-every 30s] [-no-zfs] (both durations positive)")
 		return 2
+	}
+	if *noZFS {
+		attempt = noZFSAttempt
 	}
 	// One subscriber, and the signal it receives is the cancellation's cause:
 	// context.Cause is set before the context reports Done, so once the wait

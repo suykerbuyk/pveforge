@@ -314,7 +314,7 @@ func (d *Driver) createParams(v int) map[string]string {
 			"sshkeys":      uriEncode(d.pubkey),
 		}
 	}
-	return map[string]string{
+	p := map[string]string{
 		"name": vmName[v], "ostype": "l26", "cpu": "host",
 		"cores": d.site["NODE_CORES"], "memory": d.site["NODE_MEMORY_MIB"],
 		"bios": "seabios", "scsihw": "virtio-scsi-single",
@@ -323,6 +323,12 @@ func (d *Driver) createParams(v int) map[string]string {
 		"net0":  "virtio=" + d.mac(v) + ",bridge=vmbr0,firewall=0",
 		"boot":  "order=scsi0;ide2",
 	}
+	// The nested ZFS data disk (build.sh node_params): only when NODE_ZFS_GIB is
+	// non-zero, never in the boot order, and its serial is how zfs.sh finds it.
+	if g := d.site["NODE_ZFS_GIB"]; g != "0" {
+		p["scsi1"] = d.p.Storage + ":" + g + ",serial=pvhzfs" + strconv.Itoa(v)
+	}
+	return p
 }
 
 func (d *Driver) createAll(ctx context.Context) error {

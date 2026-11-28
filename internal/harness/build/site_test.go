@@ -21,6 +21,7 @@ var validSite = map[string]string{
 	"CONTAINER_IMAGE": "debian:13", "PVE_KEYRING_SHA512": strings.Repeat("a", 128),
 	"NODE_CORES": "4", "NODE_MEMORY_MIB": "16384", "NODE_DISK_GIB": "128",
 	"NFS_CORES": "2", "NFS_MEMORY_MIB": "2048", "NFS_DATA_GIB": "200",
+	"NODE_ZFS_GIB": "80",
 }
 
 func writeEnv(t *testing.T, lines string, mode os.FileMode) string {
@@ -66,6 +67,8 @@ func TestLoadSite_Refusals(t *testing.T) {
 		{"not KEY=value", validLines(nil, "") + "not a pair\n", "not KEY=value"},
 		{"ip collides", validLines(map[string]string{"N2_IP": "192.0.2.90"}, ""), "each must be distinct"},
 		{"mac collides", validLines(map[string]string{"N2_MAC": "02:00:00:00:00:90"}, ""), "each must be distinct"},
+		// NODE_ZFS_GIB is required, like every key (the example carries it).
+		{"missing NODE_ZFS_GIB", validLines(nil, "NODE_ZFS_GIB"), "NODE_ZFS_GIB is missing"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -92,5 +95,27 @@ func TestLoadSite_ModeAndSymlink(t *testing.T) {
 	}
 	if _, err := LoadSite(link); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Errorf("a symlinked site file was not refused: %v", err)
+	}
+}
+
+// NODE_ZFS_GIB has its own pattern: exactly 0 (no nested ZFS disk) or a
+// positive count with no leading zero. NODE_DISK_GIB keeps the positive-only
+// reCount, so 0 is refused there. Mirrors env.sh HB_ZFSGIB_RE; the shell side
+// is pinned in internal/sourceguard.
+func TestLoadSite_NodeZFSGiB(t *testing.T) {
+	for _, v := range []string{"0", "1", "80", "999999"} {
+		s, err := LoadSite(writeEnv(t, validLines(map[string]string{"NODE_ZFS_GIB": v}, ""), 0o600))
+		if err != nil || s["NODE_ZFS_GIB"] != v {
+			t.Errorf("NODE_ZFS_GIB=%q: %v, %v", v, s["NODE_ZFS_GIB"], err)
+		}
+	}
+	for _, v := range []string{"", "00", "01", "-1", "1.5", "abc", "80G", "1000000", " 80"} {
+		if _, err := LoadSite(writeEnv(t, validLines(map[string]string{"NODE_ZFS_GIB": v}, ""), 0o600)); err == nil || !strings.Contains(err.Error(), "NODE_ZFS_GIB") {
+			t.Errorf("NODE_ZFS_GIB=%q was accepted: %v", v, err)
+		}
+	}
+	// Zero is NOT valid for the other disk sizes.
+	if _, err := LoadSite(writeEnv(t, validLines(map[string]string{"NODE_DISK_GIB": "0"}, ""), 0o600)); err == nil {
+		t.Error("NODE_DISK_GIB=0 was accepted")
 	}
 }

@@ -678,7 +678,7 @@ func resetArgs(rosterPath string, extra ...string) []string {
 }
 
 func setTag(f *grfake, vmid int, tags string) {
-	f.vm(vmid).config = fmt.Sprintf(`{"scsi0":"pveforge-harness:vm-disk-0,size=128G","tags":%q,"cores":"8"}`, tags)
+	f.vm(vmid).config = fmt.Sprintf(`{"scsi0":"pveforge-harness:vm-disk-0,size=128G","scsi1":"pveforge-harness:vm-disk-1,size=80G","tags":%q,"cores":"8"}`, tags)
 }
 
 func TestGoldenResetExit4_RefusedBeforeAnyWrite(t *testing.T) {
@@ -719,7 +719,7 @@ func TestGoldenResetExit4_RefusedBeforeAnyWrite(t *testing.T) {
 		{"reset/static-layer", grResetWorld, func(_ *testing.T, f *grfake) { f.statusJSON = inactive }, func(r string) []string { return resetArgs(r) }, "static layer refused", 0},
 		{"reset/roster-gate", grResetWorld, func(t *testing.T, _ *grfake) { t.Setenv("PVEFORGE_HARNESS_ROSTER", "") }, func(r string) []string { return resetArgs(r) }, "PVEFORGE_HARNESS_ROSTER", 0},
 		{"reset/vm-locked", grResetWorld, func(_ *testing.T, f *grfake) {
-			f.vm(691).config = `{"scsi0":"pveforge-harness:vm-disk-0","tags":"pveforge-harness","lock":"backup"}`
+			f.vm(691).config = `{"scsi0":"pveforge-harness:vm-disk-0","scsi1":"pveforge-harness:vm-disk-1","tags":"pveforge-harness","lock":"backup"}`
 		}, func(r string) []string { return resetArgs(r) }, "holds lock", 1},
 		{"reset/goldens-not-one-point", func() *grfake {
 			f := grResetWorld()
