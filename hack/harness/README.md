@@ -153,12 +153,19 @@ Each step relies on the ones before it:
 - **6a:** zfs.sh needs steps 4 and 5 (the cluster must exist: it registers
   `pvh-zfs` cluster-wide from n1; it does not need step 6). `build.sh` gives pvh-n1 and pvh-n2 a second
   disk, `scsi1`, `NODE_ZFS_GIB` GiB (0 means none) on the outer storage, with
-  `serial=pvhzfs<vmid>` and never in the boot order. zfs.sh finds that disk by
-  its serial's by-id path and nothing else, and refuses (never falls back to
-  another name) when the path is absent, the udev serial differs, the device
-  is the installer disk, an LVM PV, mounted, the wrong size, or carries a
-  signature or partition (unless `pvhpool` is already on exactly that device).
-  It prints what it resolved before it creates anything. The storage is
+  `serial=pvhzfs<vmid>` and never in the boot order. In the guest that disk is
+  `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1` (the drive id, the same
+  name on every node: the serial is the SCSI unit serial and is NOT in the by-id
+  name; measured live). zfs.sh finds the disk by that path and nothing else and
+  proves it is THIS node's disk by its unit serial: udev's `ID_SCSI_SERIAL` and
+  `/sys/block/<dev>/device/serial` must BOTH be `pvhzfs<vmid>`. It refuses (never
+  falls back to `/dev/sdb` or another name) when the path is absent, either
+  serial is absent, empty, unreadable or different, the device is the installer
+  disk, an LVM PV, mounted, the wrong size, or carries a signature or partition
+  (unless `pvhpool` is already on exactly that device). It prints what it
+  resolved (both unit serials, `ID_SERIAL`, `ID_PATH`) before it creates
+  anything, and the post-create verify re-proves the device behind the vdev by
+  the same unit serial. The storage is
   `zfspool`, `pool pvhpool`, `--nodes pvh-n1,pvh-n2` and **not shared**.
   Before taking a golden of a build made this way, reboot both nodes WITHOUT
   running zfs.sh and read `zpool status pvhpool` over ssh: that, not the API

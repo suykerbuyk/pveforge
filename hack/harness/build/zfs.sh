@@ -13,19 +13,24 @@
 #
 # Every call uses the nested key ~/.config/pveforge/harness-nested_ed25519,
 # BatchMode, StrictHostKeyChecking and only the host keys build.sh pinned; no
-# ssh config file is read. Per node, the device is found by its serial's
-# by-id path and by nothing else. The step REFUSES, and never falls back to
-# another name, when:
+# ssh config file is read. Per node, the device is found by the by-id path
+# /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1 (the drive id PVE gives
+# scsi1, the idiom of cluster.sh) and by nothing else: that name does NOT carry
+# the serial (measured live: serial=pvhzfs<vmid> is the SCSI unit serial, not
+# part of the by-id name), so the serial is the IDENTITY PROOF, not the name.
+# The step REFUSES, and never falls back to another name or to /dev/sdb, when:
 #   - zpool/zfs is not installed or the zfs module does not load;
-#   - the serial path is absent;
-#   - udev's ID_SERIAL_SHORT / ID_SERIAL do not carry that serial;
+#   - the by-id path is absent;
+#   - udev's ID_SCSI_SERIAL, or /sys/block/<dev>/device/serial, is absent,
+#     empty, unreadable, or not pvhzfs<vmid> (BOTH must equal it);
 #   - the device is the installer disk (the root filesystem's disk), is a LVM
 #     physical volume, is mounted or holds a mounted child;
 #   - its size is not NODE_ZFS_GIB;
 #   - it carries any signature (wipefs -n) or child partition, unless pvhpool
 #     already sits on exactly that device (a rerun); a pvhpool on any other
 #     device is refused.
-# The resolved by-id name, real device, serial, size and ID_PATH are printed
+# The resolved by-id name, real device, the unit serial as udev and sysfs read it,
+# ID_SERIAL / ID_SERIAL_SHORT, size and ID_PATH are printed
 # BEFORE zpool create runs, so the evidence holds what was resolved even when
 # the create is the thing that fails. Then, per node: the ARC cap
 # (/etc/modprobe.d/pvh-zfs.conf, and live), `zpool create` of pvhpool; on n1,
@@ -38,11 +43,13 @@
 #
 # Verify BEFORE the storage is registered (every check runs; a red ends the run
 # with no pvesm add): per node, `zpool status -P pvhpool` is ONLINE with "No
-# known data errors" and lists exactly one vdev, the expected serial by-id path
-# (ZFS's -part1 suffix allowed), ONLINE. After the add, through the API: the
-# storage config names pool pvhpool, type zfspool, not shared, nodes pvh-n1 and
-# pvh-n2; each node's storage status is zfspool, active,
-# enabled, not shared; each node's /disks/zfs lists pvhpool ONLINE.
+# known data errors" and lists exactly one vdev, the drive-id by-id path
+# (ZFS's -part1 suffix allowed), ONLINE; the device behind that path carries the
+# node's unit serial (udev and sysfs); and the vdev path, minus -part1, resolves
+# to the SAME device (path and major:minor) as the by-id path does. After the
+# add, through the API: the storage config names pool pvhpool, type zfspool, not
+# shared, nodes pvh-n1 and pvh-n2; each node's storage status is zfspool,
+# active, enabled, not shared; each node's /disks/zfs lists pvhpool ONLINE.
 # Each step is safe to run again. Nothing is removed on failure.
 #
 # Evidence goes to a new ~/.config/pveforge/harness-evidence/zfs/<stamp>/
@@ -113,7 +120,7 @@ readonly KNOWN=$CFG/harness-nested.known_hosts
 readonly N1=${HB[N1_IP]} N2=${HB[N2_IP]}
 readonly GIB=${HB[NODE_ZFS_GIB]}
 readonly ARC_MAX=2147483648
-readonly BYID=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_
+readonly BYID=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
 readonly SERIAL_N1=pvhzfs$vmid_low SERIAL_N2=pvhzfs$((vmid_low + 1))
 
 # ---- Preflight: local only. ----
@@ -174,22 +181,33 @@ step() { # host name script
 
 # ---- The device resolution, one script for both the measuring step and the
 # creating step, so what is measured is what is created on. @SERIAL@ and @GIB@
-# are digits and [a-z0-9], checked above; @BYID@ is a constant. ----
+# are digits and [a-z0-9], checked above; @BYID@ is a constant (the drive-id
+# by-id path, the same on every node). ----
 read -r -d '' RESOLVE <<'REMOTE' || true
 refuse() { echo "REFUSED: $*" >&2; exit 1; }
 serial=@SERIAL@
 gib=@GIB@
 command -v zpool >/dev/null && command -v zfs >/dev/null || refuse "zfs is not installed: zpool and zfs must be on PATH"
 modprobe zfs || refuse "the zfs kernel module does not load"
-dev=@BYID@$serial
-[ -b "$dev" ] || refuse "no block device at $dev: the serial path is absent, and there is no fallback to another name"
+dev=@BYID@
+[ -b "$dev" ] || refuse "no block device at $dev: the by-id path is absent, and there is no fallback to another name"
 real=$(readlink -f "$dev") || refuse "cannot resolve $dev"
+[ -n "$real" ] || refuse "$dev resolves to nothing"
+real_mm=$(stat -c '%t:%T' "$real") || refuse "cannot stat $real for its major:minor"
+[ -n "$real_mm" ] || refuse "stat printed no major:minor for $real"
 props=$(udevadm info --query=property --name="$real") || refuse "udevadm cannot read $real"
+unit_udev=$(printf '%s\n' "$props" | sed -n 's/^ID_SCSI_SERIAL=//p')
 id_short=$(printf '%s\n' "$props" | sed -n 's/^ID_SERIAL_SHORT=//p')
 id_serial=$(printf '%s\n' "$props" | sed -n 's/^ID_SERIAL=//p')
 id_path=$(printf '%s\n' "$props" | sed -n 's/^ID_PATH=//p')
-[ "$id_short" = "$serial" ] && [ "$id_serial" = "0QEMU_QEMU_HARDDISK_$serial" ] ||
-	refuse "$real carries serial '$id_short' / '$id_serial', not $serial"
+# The identity proof: the by-id name is the drive id and says nothing about
+# WHICH disk this is, so the unit serial PVE set (serial=pvhzfs<vmid>) must be
+# what BOTH udev and sysfs report for the device behind it.
+unit_sys=$(cat "/sys/block/${real##*/}/device/serial") || refuse "cannot read the unit serial of $real from sysfs"
+[ -n "$unit_udev" ] || refuse "udev reports no ID_SCSI_SERIAL for $real"
+[ -n "$unit_sys" ] || refuse "sysfs reports no unit serial for $real"
+[ "$unit_udev" = "$serial" ] || refuse "udev ID_SCSI_SERIAL of $real is '$unit_udev', not $serial"
+[ "$unit_sys" = "$serial" ] || refuse "sysfs unit serial of $real is '$unit_sys', not $serial"
 # Each probe's exit status, and the output it must have, is part of the
 # refusal: a probe that fails or prints nothing is NOT "the disk is clean".
 root_src=$(findmnt -n -o SOURCE /) || refuse "cannot read the root filesystem's source (findmnt failed)"
@@ -225,7 +243,7 @@ else
 	[ -n "$names" ] || refuse "lsblk printed nothing for $real"
 	[ "$(printf '%s\n' "$names" | wc -l)" = 1 ] || refuse "$real has child partitions: left alone"
 fi
-echo "RESOLVED serial=$serial dev=$dev real=$real size=$size id_path=$id_path have_pool=$have_pool"
+echo "RESOLVED serial=$serial dev=$dev real=$real real_mm=$real_mm unit_udev=$unit_udev unit_sys=$unit_sys id_serial=$id_serial id_serial_short=$id_short size=$size id_path=$id_path have_pool=$have_pool"
 REMOTE
 resolve_for() { # serial
 	local s=${RESOLVE//@SERIAL@/$1}
@@ -234,12 +252,25 @@ resolve_for() { # serial
 }
 
 read -r -d '' CREATE <<'REMOTE' || true
+if [ "$have_pool" = 0 ]; then
+	# The by-id name is a symlink that can be retargeted between the checks above
+	# and the create. Re-resolve it NOW and require the device the checks cleared:
+	# the same path AND the same major:minor. Any difference, a failed stat, or an
+	# empty answer refuses. zpool create still takes the by-id path.
+	real_now=$(readlink -f "$dev") || refuse "cannot re-resolve $dev just before zpool create"
+	[ -n "$real_now" ] || refuse "$dev re-resolves to nothing just before zpool create"
+	mm_now=$(stat -c '%t:%T' "$real_now") || refuse "cannot stat $real_now just before zpool create"
+	[ -n "$mm_now" ] || refuse "stat printed no major:minor for $real_now just before zpool create"
+	[ "$real_now" = "$real" ] || refuse "$dev now resolves to $real_now, not the checked $real: the device changed under the checks"
+	[ "$mm_now" = "$real_mm" ] || refuse "$real_now is now device $mm_now, not the checked $real_mm: the device changed under the checks"
+	zpool create -o ashift=12 -O compression=on -O mountpoint=none pvhpool "$dev"
+fi
+# The ARC cap comes AFTER the create: a device that was refused gets no write,
+# and the cap is a live module parameter plus a file, needed by neither import
+# nor create.
 mkdir -p /etc/modprobe.d
 printf 'options zfs zfs_arc_max=%s\n' @ARC@ >/etc/modprobe.d/pvh-zfs.conf
 echo @ARC@ >/sys/module/zfs/parameters/zfs_arc_max
-if [ "$have_pool" = 0 ]; then
-	zpool create -o ashift=12 -O compression=on -O mountpoint=none pvhpool "$dev"
-fi
 zpool status -P pvhpool
 REMOTE
 
@@ -263,12 +294,33 @@ ev() { # name
 }
 harness_evidence_check "fetch zpool-n1" fetch n1 verify-zpool-n1 'zpool status -P pvhpool'
 harness_evidence_check "fetch zpool-n2" fetch n2 verify-zpool-n2 'zpool status -P pvhpool'
+# The device behind the vdev's by-id path is re-proved by its unit serial (the
+# path is the same on every node and carries no serial): udev and sysfs both. The
+# SAME probe resolves the vdev zpool status shows (minus -part1) and reports its
+# path and major:minor beside the by-id path's, so the check can require that
+# they are one device.
+unit_probe="
+real=\$(readlink -f $BYID) || exit 1
+[ -n \"\$real\" ] || exit 1
+mm=\$(stat -c '%t:%T' \"\$real\") || exit 1
+u=\$(udevadm info --query=property --name=\"\$real\" | sed -n 's/^ID_SCSI_SERIAL=//p') || exit 1
+y=\$(cat \"/sys/block/\${real##*/}/device/serial\") || exit 1
+st=\$(zpool status -P pvhpool) || exit 1
+vdev=\$(printf '%s\n' \"\$st\" | awk '\$1 ~ /^\\// { print \$1 }') || exit 1
+vdev=\${vdev%-part1}
+vreal=\$(readlink -f \"\$vdev\") || exit 1
+[ -n \"\$vreal\" ] || exit 1
+vmm=\$(stat -c '%t:%T' \"\$vreal\") || exit 1
+printf 'udev=%s\nsysfs=%s\nreal=%s\nmm=%s\nvreal=%s\nvmm=%s\n' \"\$u\" \"\$y\" \"\$real\" \"\$mm\" \"\$vreal\" \"\$vmm\"
+"
+harness_evidence_check "fetch unit-n1" fetch n1 verify-unit-n1 "$unit_probe"
+harness_evidence_check "fetch unit-n2" fetch n2 verify-unit-n2 "$unit_probe"
 # pool_on_device: pvhpool's top-level state is ONLINE, its error summary is
-# "No known data errors", and it has exactly one vdev, the expected serial path
-# (ZFS adds -part1 when it partitions a whole disk), ONLINE. Each awk's exit
+# "No known data errors", and it has exactly one vdev, the by-id path (ZFS adds
+# -part1 when it partitions a whole disk), ONLINE. Each awk's exit
 # status is part of the check: a failed read is never an empty-but-fine answer.
-pool_on_device() { # n1|n2 serial
-	local want=$BYID$2 f rows state errs
+pool_on_device() { # n1|n2
+	local want=$BYID f rows state errs
 	f=$(ev "verify-zpool-$1")
 	rows=$("$HB_TOOL_AWK" '$1 ~ /^\/dev\// { print $1 " " $2 }' "$f") || return 1
 	state=$("$HB_TOOL_AWK" '$1 == "state:" { print $2 }' "$f") || return 1
@@ -276,8 +328,32 @@ pool_on_device() { # n1|n2 serial
 	[ "$state" = ONLINE ] && [ "$errs" = "No known data errors" ] || return 1
 	[ "$rows" = "$want ONLINE" ] || [ "$rows" = "$want-part1 ONLINE" ]
 }
-harness_evidence_check "pvhpool on pvh-n1 is ONLINE with no errors, one ONLINE vdev: $SERIAL_N1's by-id path" pool_on_device n1 "$SERIAL_N1"
-harness_evidence_check "pvhpool on pvh-n2 is ONLINE with no errors, one ONLINE vdev: $SERIAL_N2's by-id path" pool_on_device n2 "$SERIAL_N2"
+# unit_serial_ok: udev and sysfs BOTH report the node's unit serial for the
+# device behind the by-id path; a missing, empty or different one is red.
+unit_serial_ok() { # n1|n2 serial
+	local f u y
+	f=$(ev "verify-unit-$1")
+	u=$("$HB_TOOL_AWK" -F= '$1 == "udev" { print $2 }' "$f") || return 1
+	y=$("$HB_TOOL_AWK" -F= '$1 == "sysfs" { print $2 }' "$f") || return 1
+	[ -n "$u" ] && [ -n "$y" ] && [ "$u" = "$2" ] && [ "$y" = "$2" ]
+}
+# same_device: the vdev zpool status shows resolves to the SAME device as the
+# by-id path does, by path AND by major:minor, read by the probe on the node.
+same_device() { # n1|n2
+	local f r m vr vm
+	f=$(ev "verify-unit-$1")
+	r=$("$HB_TOOL_AWK" -F= '$1 == "real" { print $2 }' "$f") || return 1
+	m=$("$HB_TOOL_AWK" -F= '$1 == "mm" { print $2 }' "$f") || return 1
+	vr=$("$HB_TOOL_AWK" -F= '$1 == "vreal" { print $2 }' "$f") || return 1
+	vm=$("$HB_TOOL_AWK" -F= '$1 == "vmm" { print $2 }' "$f") || return 1
+	[ -n "$r" ] && [ -n "$m" ] && [ "$r" = "$vr" ] && [ "$m" = "$vm" ]
+}
+harness_evidence_check "pvhpool on pvh-n1 is ONLINE with no errors, one ONLINE vdev: the by-id path" pool_on_device n1
+harness_evidence_check "pvhpool on pvh-n2 is ONLINE with no errors, one ONLINE vdev: the by-id path" pool_on_device n2
+harness_evidence_check "the device behind pvh-n1's vdev carries unit serial $SERIAL_N1 (udev and sysfs)" unit_serial_ok n1 "$SERIAL_N1"
+harness_evidence_check "the device behind pvh-n2's vdev carries unit serial $SERIAL_N2 (udev and sysfs)" unit_serial_ok n2 "$SERIAL_N2"
+harness_evidence_check "pvh-n1's vdev resolves to the same device as the by-id path (path and major:minor)" same_device n1
+harness_evidence_check "pvh-n2's vdev resolves to the same device as the by-id path (path and major:minor)" same_device n2
 if [ "$HARNESS_EVIDENCE_FAIL" != 0 ]; then
 	harness_evidence_note "pvh-zfs NOT registered: a pool failed its verify (nothing is removed; see the failed checks above)"
 	harness_evidence_finish

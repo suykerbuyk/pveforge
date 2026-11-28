@@ -18,18 +18,44 @@ import (
 const (
 	zSerial1 = "pvhzfs690"
 	zSerial2 = "pvhzfs691"
-	zByID    = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_"
+	// zByID is the by-id path of the data disk on EVERY node: the drive id PVE
+	// gives scsi1. Measured live (live1-report.md): serial=pvhzfs<vmid> is the
+	// SCSI unit serial and is NOT part of the by-id name.
+	zByID = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1"
+	// zMeasuredUdev is the exact udev property set measured on pvh-n1.
+	zMeasuredUdev = "ID_SCSI=1\nID_VENDOR=QEMU\nID_VENDOR_ENC=QEMU\\x20\\x20\\x20\\x20\nID_MODEL=QEMU_HARDDISK\nID_MODEL_ENC=QEMU\\x20HARDDISK\\x20\\x20\\x20\n" +
+		"ID_REVISION=2.5+\nID_TYPE=disk\nID_SERIAL=0QEMU_QEMU_HARDDISK_drive-scsi1\nID_SERIAL_SHORT=drive-scsi1\nID_SCSI_SERIAL=pvhzfs690\n" +
+		"ID_BUS=scsi\nID_PATH=pci-0000:01:02.0-scsi-0:0:0:1\nID_PATH_TAG=pci-0000_01_02_0-scsi-0_0_0_1\n" +
+		"DEVLINKS=/dev/disk/by-path/pci-0000:01:02.0-scsi-0:0:0:1 /dev/disk/by-diskseq/10 /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1\n"
 )
 
 var (
 	zpoolStatusN1 = "  pool: pvhpool\n state: ONLINE\nconfig:\n\n\tNAME                                                          STATE     READ WRITE CKSUM\n" +
 		"\tpvhpool                                                       ONLINE       0     0     0\n" +
-		"\t  " + zByID + zSerial1 + "-part1  ONLINE       0     0     0\n\nerrors: No known data errors\n"
-	zpoolStatusN2 = strings.ReplaceAll(zpoolStatusN1, zSerial1, zSerial2)
+		"\t  " + zByID + "-part1  ONLINE       0     0     0\n\nerrors: No known data errors\n"
+	zpoolStatusN2 = zpoolStatusN1 // the same path on every node
 	zStoreCfg     = `{"storage":"pvh-zfs","type":"zfspool","pool":"pvhpool","content":"images,rootdir","nodes":"pvh-n1,pvh-n2"}`
 	zStoreStatus  = `{"type":"zfspool","active":1,"enabled":1,"total":85899345920,"used":1048576,"avail":85898297344}`
 	zDisks        = `[{"name":"pvhpool","size":85899345920,"alloc":1048576,"free":85898297344,"frag":0,"dedup":1,"health":"ONLINE"}]`
 )
+
+// zUnit builds a verify-unit answer: the unit serial as udev and sysfs read it,
+// then the by-id path's resolution (real, mm) and the vdev's (vreal, vmm). The
+// defaults are the green ones; a field is omitted by passing "-".
+func zUnit(u, y, r, m, vr, vm string) string {
+	var b strings.Builder
+	for _, kv := range [][2]string{{"udev", u}, {"sysfs", y}, {"real", r}, {"mm", m}, {"vreal", vr}, {"vmm", vm}} {
+		if kv[1] != "-" {
+			b.WriteString(kv[0] + "=" + kv[1] + "\n")
+		}
+	}
+	return b.String()
+}
+
+// zUnitGreen is the green answer for a node whose unit serial is serial.
+func zUnitGreen(serial string) string {
+	return zUnit(serial, serial, "/dev/sdb", "8:16", "/dev/sdb", "8:16")
+}
 
 // nestedZfsWorld is a world in which every step and every check is green.
 func nestedZfsWorld() clusterSpec {
@@ -38,6 +64,7 @@ func nestedZfsWorld() clusterSpec {
 			"device-n1": "RESOLVED serial=pvhzfs690\n", "device-n2": "RESOLVED serial=pvhzfs691\n",
 			"pool-n1": "", "pool-n2": "", "storage": "",
 			"verify-zpool-n1": zpoolStatusN1, "verify-zpool-n2": zpoolStatusN2,
+			"verify-unit-n1": zUnitGreen(zSerial1), "verify-unit-n2": zUnitGreen(zSerial2),
 			"verify-storage-config": zStoreCfg,
 			"verify-storage-n1":     zStoreStatus, "verify-storage-n2": zStoreStatus,
 			"verify-disks-n1": zDisks, "verify-disks-n2": zDisks,
@@ -70,7 +97,7 @@ func (r probeResult) zfsEvidence(t *testing.T, name string) string {
 var zfsSteps = []string{
 	cN1 + " device-n1", cN2 + " device-n2", cN1 + " pool-n1", cN2 + " pool-n2",
 	// Both pools are verified BEFORE the storage is registered.
-	cN1 + " verify-zpool-n1", cN2 + " verify-zpool-n2",
+	cN1 + " verify-zpool-n1", cN2 + " verify-zpool-n2", cN1 + " verify-unit-n1", cN2 + " verify-unit-n2",
 	cN1 + " storage",
 	cN1 + " verify-storage-config",
 	cN1 + " verify-storage-n1", cN1 + " verify-storage-n2", cN1 + " verify-disks-n1", cN2 + " verify-disks-n2",
@@ -78,7 +105,7 @@ var zfsSteps = []string{
 
 // zfsStepsBeforeStorage is what runs when a pool fails its verify: the run ends
 // before the storage step, so no pvesm add is ever sent.
-var zfsStepsBeforeStorage = zfsSteps[:6]
+var zfsStepsBeforeStorage = zfsSteps[:8]
 
 // Z1: the green run reaches exactly the two nodes, pinned, in order, with no
 // password and no stdin; the storage is added without `shared`; every check
@@ -132,7 +159,7 @@ func TestZfs_Full(t *testing.T) {
 		t.Errorf("the storage step ran before the pool checks:\n%s", res)
 	}
 	// 12 steps and checks that are PASS lines: 5 steps + 7 fetches + 7 checks.
-	if strings.Contains(res, "RED") || strings.Count(res, "PASS ") != 5+7+7 || !strings.Contains(res, "RESULT phase=zfs fail=0") {
+	if strings.Contains(res, "RED") || strings.Count(res, "PASS ") != 5+9+11 || !strings.Contains(res, "RESULT phase=zfs fail=0") {
 		t.Errorf("result.txt:\n%s", res)
 	}
 	r.zfsEvidence(t, "MANIFEST.sha256")
@@ -218,20 +245,38 @@ func TestZfs_AStepRedStopsTheRun(t *testing.T) {
 
 // Z4: each verify check fails alone, and the others still run (every check runs).
 func TestZfs_EachVerifyCheckFailsAlone(t *testing.T) {
-	other := zByID + "pvhzfs777"
+	other := "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi2"
 	for name, tc := range map[string]struct {
 		key, answer, red string
 	}{
-		"a healthy pool on another device":   {"verify-zpool-n1", strings.ReplaceAll(zpoolStatusN1, zSerial1, "pvhzfs777"), "pvhpool on pvh-n1 is ONLINE with no errors"},
-		"the system disk's path":             {"verify-zpool-n1", strings.ReplaceAll(zpoolStatusN1, zByID+zSerial1+"-part1", "/dev/sda3"), "pvhpool on pvh-n1 is ONLINE with no errors"},
-		"two vdevs":                          {"verify-zpool-n2", zpoolStatusN2 + "\t  " + other + "  ONLINE       0     0     0\n", "pvhpool on pvh-n2 is ONLINE with no errors"},
-		"the vdev DEGRADED":                  {"verify-zpool-n2", strings.Replace(zpoolStatusN2, "-part1  ONLINE", "-part1  DEGRADED", 1), "pvhpool on pvh-n2 is ONLINE with no errors"},
-		"vdev ONLINE, summary DEGRADED":      {"verify-zpool-n1", strings.Replace(zpoolStatusN1, "state: ONLINE", "state: DEGRADED", 1), "pvhpool on pvh-n1 is ONLINE with no errors"},
-		"vdev ONLINE, dirty error summary":   {"verify-zpool-n2", strings.Replace(zpoolStatusN2, "errors: No known data errors", "errors: 3 data errors, use '-v' for a list", 1), "pvhpool on pvh-n2 is ONLINE with no errors"},
-		"no errors line":                     {"verify-zpool-n1", strings.Replace(zpoolStatusN1, "errors: No known data errors\n", "", 1), "pvhpool on pvh-n1 is ONLINE with no errors"},
-		"no state line":                      {"verify-zpool-n1", strings.Replace(zpoolStatusN1, " state: ONLINE\n", "", 1), "pvhpool on pvh-n1 is ONLINE with no errors"},
-		"no vdev line":                       {"verify-zpool-n1", "  pool: pvhpool\n state: ONLINE\n", "pvhpool on pvh-n1 is ONLINE with no errors"},
-		"the other node's serial":            {"verify-zpool-n1", zpoolStatusN2, "pvhpool on pvh-n1 is ONLINE with no errors"},
+		"a healthy pool on another device": {"verify-zpool-n1", strings.ReplaceAll(zpoolStatusN1, "drive-scsi1", "drive-scsi2"), "pvhpool on pvh-n1 is ONLINE with no errors"},
+		"the system disk's path":           {"verify-zpool-n1", strings.ReplaceAll(zpoolStatusN1, zByID+"-part1", "/dev/sda3"), "pvhpool on pvh-n1 is ONLINE with no errors"},
+		"two vdevs":                        {"verify-zpool-n2", zpoolStatusN2 + "\t  " + other + "  ONLINE       0     0     0\n", "pvhpool on pvh-n2 is ONLINE with no errors"},
+		"the vdev DEGRADED":                {"verify-zpool-n2", strings.Replace(zpoolStatusN2, "-part1  ONLINE", "-part1  DEGRADED", 1), "pvhpool on pvh-n2 is ONLINE with no errors"},
+		"vdev ONLINE, summary DEGRADED":    {"verify-zpool-n1", strings.Replace(zpoolStatusN1, "state: ONLINE", "state: DEGRADED", 1), "pvhpool on pvh-n1 is ONLINE with no errors"},
+		"vdev ONLINE, dirty error summary": {"verify-zpool-n2", strings.Replace(zpoolStatusN2, "errors: No known data errors", "errors: 3 data errors, use '-v' for a list", 1), "pvhpool on pvh-n2 is ONLINE with no errors"},
+		"no errors line":                   {"verify-zpool-n1", strings.Replace(zpoolStatusN1, "errors: No known data errors\n", "", 1), "pvhpool on pvh-n1 is ONLINE with no errors"},
+		"no state line":                    {"verify-zpool-n1", strings.Replace(zpoolStatusN1, " state: ONLINE\n", "", 1), "pvhpool on pvh-n1 is ONLINE with no errors"},
+		"no vdev line":                     {"verify-zpool-n1", "  pool: pvhpool\n state: ONLINE\n", "pvhpool on pvh-n1 is ONLINE with no errors"},
+		// The vdev path is the same on every node and carries no serial, so the
+		// DEVICE behind it is re-proved by its unit serial, read by udev AND sysfs.
+		"unit serial: another VM's on both": {"verify-unit-n1", zUnit("pvhzfs691", "pvhzfs691", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
+		"unit serial: udev empty":           {"verify-unit-n2", zUnit("", "pvhzfs691", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n2's vdev carries unit serial"},
+		"unit serial: sysfs empty":          {"verify-unit-n2", zUnit("pvhzfs691", "", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n2's vdev carries unit serial"},
+		"unit serial: udev wrong":           {"verify-unit-n1", zUnit("pvhzfs691", "pvhzfs690", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
+		"unit serial: sysfs wrong":          {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs691", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
+		"unit serial: no udev line":         {"verify-unit-n1", zUnit("-", "pvhzfs690", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
+		"unit serial: no sysfs line":        {"verify-unit-n2", zUnit("pvhzfs691", "-", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n2's vdev carries unit serial"},
+		// The vdev zpool status shows must be the SAME device as the by-id path, by
+		// path AND by major:minor, as the probe on the node resolved them.
+		"vdev resolves to another device":    {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs690", "/dev/sdb", "8:16", "/dev/sdc", "8:16"), "pvh-n1's vdev resolves to the same device"},
+		"vdev has another major:minor":       {"verify-unit-n2", zUnit("pvhzfs691", "pvhzfs691", "/dev/sdb", "8:16", "/dev/sdb", "8:32"), "pvh-n2's vdev resolves to the same device"},
+		"vdev resolves to nothing":           {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs690", "/dev/sdb", "8:16", "", "8:16"), "pvh-n1's vdev resolves to the same device"},
+		"vdev major:minor empty":             {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs690", "/dev/sdb", "8:16", "/dev/sdb", ""), "pvh-n1's vdev resolves to the same device"},
+		"by-id path resolves to nothing":     {"verify-unit-n2", zUnit("pvhzfs691", "pvhzfs691", "", "8:16", "", "8:16"), "pvh-n2's vdev resolves to the same device"},
+		"by-id major:minor empty":            {"verify-unit-n2", zUnit("pvhzfs691", "pvhzfs691", "/dev/sdb", "", "/dev/sdb", ""), "pvh-n2's vdev resolves to the same device"},
+		"no real line":                       {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs690", "-", "8:16", "/dev/sdb", "8:16"), "pvh-n1's vdev resolves to the same device"},
+		"no vmm line":                        {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs690", "/dev/sdb", "8:16", "/dev/sdb", "-"), "pvh-n1's vdev resolves to the same device"},
 		"the storage points at another pool": {"verify-storage-config", strings.Replace(zStoreCfg, `"pool":"pvhpool"`, `"pool":"rpool"`, 1), "pvh-zfs: zfspool, pool pvhpool"},
 		"the storage without a pool":         {"verify-storage-config", `{"storage":"pvh-zfs","type":"zfspool","nodes":"pvh-n1,pvh-n2"}`, "pvh-zfs: zfspool, pool pvhpool"},
 		"the storage shared":                 {"verify-storage-config", strings.Replace(zStoreCfg, `"nodes"`, `"shared":1,"nodes"`, 1), "pvh-zfs: zfspool, pool pvhpool"},
@@ -259,12 +304,13 @@ func TestZfs_EachVerifyCheckFailsAlone(t *testing.T) {
 			// A pool that fails its verify ends the run BEFORE the storage step:
 			// no pvesm add is sent. A storage/disks failure is after the add.
 			want := zfsSteps
-			if strings.HasPrefix(tc.key, "verify-zpool") {
+			beforeStorage := strings.HasPrefix(tc.key, "verify-zpool") || strings.HasPrefix(tc.key, "verify-unit")
+			if beforeStorage {
 				want = zfsStepsBeforeStorage
 			}
 			calls := sshCalls(t, r)
 			equalCalls(t, "steps", steps(calls), want)
-			if strings.HasPrefix(tc.key, "verify-zpool") {
+			if beforeStorage {
 				for _, c := range calls {
 					if c.key == "storage" || strings.Contains(c.cmd, "pvesm add") {
 						t.Errorf("a failed pool verify still sent %s", c.key)
@@ -311,12 +357,20 @@ esac`,
 	"blockdev": `cat "$R/stub/size"`,
 	"wipefs":   `[ ! -f "$R/stub/wipefs.rc" ] || exit "$(cat "$R/stub/wipefs.rc")"; cat "$R/stub/wipefs" 2>/dev/null || true`,
 	"zfs":      `:`,
+	// stat -c %t:%T DEV: the major:minor from stub/mm-<basename>, one line per call
+	// (the last repeats); FAIL fails, an empty line prints nothing; default 8:16.
+	"stat": `f="$R/stub/mm-${3##*/}"
+if [ ! -f "$f" ]; then echo 8:16; exit 0; fi
+mapfile -t L <"$f"
+line=${L[0]}
+if [ "${#L[@]}" -gt 1 ]; then printf '%s\n' "${L[@]:1}" >"$f"; fi
+case "$line" in FAIL) exit 1 ;; *) printf '%s\n' "$line" ;; esac`,
 	// pvesh get ...: stub/pvesh-out, or its failure.
 	"pvesh": `[ ! -f "$R/stub/pvesh.rc" ] || exit "$(cat "$R/stub/pvesh.rc")"; cat "$R/stub/pvesh-out"`,
 	// zpool list -H -o name pvhpool: status 0 only when stub/pool exists.
 	// zpool status -P pvhpool: stub/zpool-status. zpool create ...: announces itself.
 	"zpool": `case "$1" in
-list) [ -f "$R/stub/pool" ] ;;
+list) if [ -f "$R/stub/retarget" ]; then ln -sfn "$R/$(cat "$R/stub/retarget")" "$R/byid/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1"; fi; [ -f "$R/stub/pool" ] ;;
 status) [ ! -f "$R/stub/zpool-status.rc" ] || exit "$(cat "$R/stub/zpool-status.rc")"; cat "$R/stub/zpool-status" 2>/dev/null || true ;;
 create) echo "ZPOOL-CREATE $*" ;;
 esac`,
@@ -326,7 +380,7 @@ func newZfsRoot(t *testing.T) string {
 	t.Helper()
 	root := newRemoteRoot(t)
 	bin := filepath.Join(root, "bin")
-	for _, tool := range []string{"readlink", "sed", "wc", "tr", "perl"} {
+	for _, tool := range []string{"readlink", "sed", "wc", "tr", "perl", "ln", "awk", "cat"} {
 		p, err := exec.LookPath(tool)
 		if err != nil {
 			t.Fatal(err)
@@ -345,17 +399,22 @@ func newZfsRoot(t *testing.T) string {
 	return root
 }
 
-// zfsWorldRoot lays out a green device: the serial's by-id path is a symlink to
-// $R/dev/sdb, udev reports the serial, the root is on sda, nothing is mounted,
-// and the size is 80 GiB.
+// zfsWorldRoot lays out a green device in the MEASURED shape: the by-id path is
+// the DRIVE-ID name (the same on every node) and links to $R/dev/sdb; udev
+// reports ID_SCSI_SERIAL, ID_SERIAL and ID_SERIAL_SHORT as in the live
+// measurement (zMeasuredUdev with the unit serial substituted); sysfs carries
+// the unit serial; the root is on sda, nothing is mounted, the size is 80 GiB.
 func zfsWorldRoot(t *testing.T, serial string) string {
 	root := newZfsRoot(t)
-	for _, d := range []string{"byid", "dev"} {
+	for _, d := range []string{"byid", "dev", "sys/block/sdb/device"} {
 		os.MkdirAll(filepath.Join(root, d), 0o700)
 	}
 	os.WriteFile(filepath.Join(root, "dev", "sdb"), nil, 0o600)
-	os.Symlink(filepath.Join(root, "dev", "sdb"), filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_"+serial))
-	stubFile(t, root, "udev", "ID_PATH=pci-0000:00:05.0-scsi-0:0:0:1\nID_SERIAL=0QEMU_QEMU_HARDDISK_"+serial+"\nID_SERIAL_SHORT="+serial+"\n")
+	os.Symlink(filepath.Join(root, "dev", "sdb"), filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_drive-scsi1"))
+	stubFile(t, root, "udev", strings.Replace(zMeasuredUdev, "ID_SCSI_SERIAL=pvhzfs690", "ID_SCSI_SERIAL="+serial, 1))
+	if err := os.WriteFile(filepath.Join(root, "sys/block/sdb/device/serial"), []byte(serial+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	stubFile(t, root, "rootsrc", "/dev/mapper/pve-root\n")
 	stubFile(t, root, "lsblk-root", filepath.Join(root, "dev", "sda3")+"\n"+filepath.Join(root, "dev", "sda")+"\n/dev/mapper/pve-root\n")
 	stubFile(t, root, "size", "85899345920\n")
@@ -368,7 +427,8 @@ func zfsWorldRoot(t *testing.T, serial string) string {
 func zfsRewrites() [][2]string {
 	return [][2]string{
 		{`[ -b "$dev" ]`, `[ -e "$dev" ]`}, // a test cannot count on a block device
-		{zByID, "$R/byid/scsi-0QEMU_QEMU_HARDDISK_"},
+		{zByID, "$R/byid/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1"},
+		{"/sys/block/", "$R/sys/block/"},
 	}
 }
 
@@ -405,19 +465,46 @@ func TestZfs_PoolScriptRefusals(t *testing.T) {
 		"zfs not installed":   {func(t *testing.T, root string) { os.Remove(filepath.Join(root, "bin", "zfs")) }, "zfs is not installed"},
 		"zpool not installed": {func(t *testing.T, root string) { os.Remove(filepath.Join(root, "bin", "zpool")) }, "zfs is not installed"},
 		"no zpool/zfs module": {func(t *testing.T, root string) { stubFile(t, root, "modprobe.rc", "1") }, "the zfs kernel module does not load"},
-		// The serial path is absent while a drive-scsi1 name and /dev/sdb both exist:
-		// the script must not fall back to either.
-		"serial path absent, no fallback": {func(t *testing.T, root string) {
-			os.Remove(filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_"+zSerial1))
-			os.Symlink(filepath.Join(root, "dev", "sdb"), filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_drive-scsi1"))
-		}, "the serial path is absent"},
-		"serial mismatch short": {func(t *testing.T, root string) {
-			stubFile(t, root, "udev", "ID_SERIAL=0QEMU_QEMU_HARDDISK_"+zSerial1+"\nID_SERIAL_SHORT=other\n")
-		}, "carries serial 'other'"},
-		"serial mismatch long": {func(t *testing.T, root string) {
-			stubFile(t, root, "udev", "ID_SERIAL=0QEMU_QEMU_HARDDISK_other\nID_SERIAL_SHORT="+zSerial1+"\n")
-		}, "carries serial"},
-		"no udev serial at all": {func(t *testing.T, root string) { stubFile(t, root, "udev", "ID_PATH=x\n") }, "carries serial ''"},
+		// The by-id path is absent while /dev/sdb exists, carries the right unit
+		// serial, and a name with the serial in it exists: the script must not fall
+		// back to any of them (the serial matching is not enough without the path).
+		"by-id path absent, no fallback": {func(t *testing.T, root string) {
+			os.Remove(filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_drive-scsi1"))
+			os.Symlink(filepath.Join(root, "dev", "sdb"), filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_"+zSerial1))
+		}, "the by-id path is absent"},
+		// The by-id path is present, but the device behind it is not THIS node's disk.
+		"udev unit serial another VM's": {func(t *testing.T, root string) {
+			stubFile(t, root, "udev", strings.Replace(zMeasuredUdev, "ID_SCSI_SERIAL=pvhzfs690", "ID_SCSI_SERIAL=pvhzfs691", 1))
+		}, "udev ID_SCSI_SERIAL of"},
+		"udev unit serial empty": {func(t *testing.T, root string) {
+			stubFile(t, root, "udev", strings.Replace(zMeasuredUdev, "ID_SCSI_SERIAL=pvhzfs690", "ID_SCSI_SERIAL=", 1))
+		}, "udev reports no ID_SCSI_SERIAL"},
+		"udev unit serial absent": {func(t *testing.T, root string) {
+			stubFile(t, root, "udev", strings.Replace(zMeasuredUdev, "ID_SCSI_SERIAL=pvhzfs690\n", "", 1))
+		}, "udev reports no ID_SCSI_SERIAL"},
+		"udevadm fails": {func(t *testing.T, root string) {
+			os.Remove(filepath.Join(root, "bin", "udevadm"))
+		}, "udevadm cannot read"},
+		"udev and sysfs agree on another VM's serial": {func(t *testing.T, root string) {
+			stubFile(t, root, "udev", strings.Replace(zMeasuredUdev, "ID_SCSI_SERIAL=pvhzfs690", "ID_SCSI_SERIAL=pvhzfs691", 1))
+			os.WriteFile(filepath.Join(root, "sys/block/sdb/device/serial"), []byte("pvhzfs691\n"), 0o600)
+		}, "udev ID_SCSI_SERIAL of"},
+		"sysfs unit serial another VM's": {func(t *testing.T, root string) {
+			os.WriteFile(filepath.Join(root, "sys/block/sdb/device/serial"), []byte("pvhzfs691\n"), 0o600)
+		}, "sysfs unit serial of"},
+		"sysfs unit serial empty": {func(t *testing.T, root string) {
+			os.WriteFile(filepath.Join(root, "sys/block/sdb/device/serial"), []byte("\n"), 0o600)
+		}, "sysfs reports no unit serial"},
+		"sysfs serial file absent": {func(t *testing.T, root string) {
+			os.Remove(filepath.Join(root, "sys/block/sdb/device/serial"))
+		}, "cannot read the unit serial"},
+		// udev and sysfs DISAGREE (each right in turn): both must equal the serial.
+		"udev right, sysfs wrong": {func(t *testing.T, root string) {
+			os.WriteFile(filepath.Join(root, "sys/block/sdb/device/serial"), []byte("other\n"), 0o600)
+		}, "sysfs unit serial of"},
+		"sysfs right, udev wrong": {func(t *testing.T, root string) {
+			stubFile(t, root, "udev", strings.Replace(zMeasuredUdev, "ID_SCSI_SERIAL=pvhzfs690", "ID_SCSI_SERIAL=other", 1))
+		}, "udev ID_SCSI_SERIAL of"},
 		"the installer disk": {func(t *testing.T, root string) {
 			stubFile(t, root, "lsblk-root", filepath.Join(root, "dev", "sdb3")+"\n"+filepath.Join(root, "dev", "sdb")+"\n/dev/mapper/pve-root\n")
 		}, "is the installer disk"},
@@ -449,8 +536,24 @@ func TestZfs_PoolScriptRefusals(t *testing.T) {
 			stubFile(t, root, "pool", "")
 			stubFile(t, root, "zpool-status.rc", "1")
 		}, "zpool status cannot read the existing pvhpool"},
-		"mounted":        {func(t *testing.T, root string) { stubFile(t, root, "mountpoints", "/mnt\n") }, "is mounted"},
-		"the wrong size": {func(t *testing.T, root string) { stubFile(t, root, "size", "128849018880\n") }, "not 80 GiB"},
+		// TOCTOU: the by-id name is a symlink; it is re-resolved right before the
+		// create and must still be the device the checks cleared, by path and by
+		// major:minor. The fake zpool list retargets the link AFTER the checks that
+		// used the old target (zpool list runs once the device checks are done).
+		"by-id link retargeted before the create": {func(t *testing.T, root string) {
+			os.WriteFile(filepath.Join(root, "dev", "sdc"), nil, 0o600)
+			stubFile(t, root, "retarget", "dev/sdc")
+		}, "now resolves to"},
+		"by-id link retargeted to nowhere": {func(t *testing.T, root string) {
+			stubFile(t, root, "retarget", "nodir/x")
+		}, "cannot re-resolve"},
+		"same path, new device number":           {func(t *testing.T, root string) { stubFile(t, root, "mm-sdb", "8:16\n8:32\n") }, "is now device 8:32"},
+		"stat fails at the re-check":             {func(t *testing.T, root string) { stubFile(t, root, "mm-sdb", "8:16\nFAIL\n") }, "cannot stat"},
+		"stat prints nothing at the re-check":    {func(t *testing.T, root string) { stubFile(t, root, "mm-sdb", "8:16\n\n") }, "stat printed no major:minor"},
+		"stat fails at the first check":          {func(t *testing.T, root string) { stubFile(t, root, "mm-sdb", "FAIL\n") }, "cannot stat"},
+		"stat prints nothing at the first check": {func(t *testing.T, root string) { stubFile(t, root, "mm-sdb", "\n8:16\n") }, "stat printed no major:minor"},
+		"mounted":                                {func(t *testing.T, root string) { stubFile(t, root, "mountpoints", "/mnt\n") }, "is mounted"},
+		"the wrong size":                         {func(t *testing.T, root string) { stubFile(t, root, "size", "128849018880\n") }, "not 80 GiB"},
 		"a signature": {func(t *testing.T, root string) {
 			stubFile(t, root, "wipefs", "DEVICE OFFSET TYPE\nsdb 0x200 gpt\n")
 		}, "carries a signature"},
@@ -461,7 +564,7 @@ func TestZfs_PoolScriptRefusals(t *testing.T) {
 		}, "pvhpool already exists, on '/dev/sda3'"},
 		"pvhpool on two devices": {func(t *testing.T, root string) {
 			stubFile(t, root, "pool", "")
-			stubFile(t, root, "zpool-status", "\t  "+zByID+zSerial1+"-part1  ONLINE  0 0 0\n\t  /dev/sdc  ONLINE  0 0 0\n")
+			stubFile(t, root, "zpool-status", "\t  "+zByID+"-part1  ONLINE  0 0 0\n\t  /dev/sdc  ONLINE  0 0 0\n")
 		}, "pvhpool already exists"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -469,12 +572,19 @@ func TestZfs_PoolScriptRefusals(t *testing.T) {
 			tc.edit(t, root)
 			r := runRemote(t, root, script, zfsCreateRewrites(), "")
 			if tc.want == "" {
-				if r.code != 0 || r.called("zpool create -o ashift=12 -O compression=on -O mountpoint=none pvhpool "+filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_"+zSerial1)) != 1 {
+				if r.code != 0 || r.called("zpool create -o ashift=12 -O compression=on -O mountpoint=none pvhpool "+filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_drive-scsi1")) != 1 {
 					t.Fatalf("the green device: exit %d\n%s\ncalls %q", r.code, r.out, r.calls)
 				}
 				// RESOLVED is recorded BEFORE the create.
 				if i, j := strings.Index(r.out, "RESOLVED serial="+zSerial1), strings.Index(r.out, "ZPOOL-CREATE"); i < 0 || j < 0 || i > j {
 					t.Errorf("RESOLVED (%d) must precede zpool create (%d):\n%s", i, j, r.out)
+				}
+				// The exact measured udev shape is GREEN, and its facts are recorded:
+				// the unit serial by udev and by sysfs, and the (serial-less) ID_SERIAL pair.
+				for _, w := range []string{"unit_udev=" + zSerial1, "unit_sys=" + zSerial1, "id_serial=0QEMU_QEMU_HARDDISK_drive-scsi1", "id_serial_short=drive-scsi1", "id_path=pci-0000:01:02.0-scsi-0:0:0:1"} {
+					if !strings.Contains(r.out, w) {
+						t.Errorf("the resolved line lacks %q:\n%s", w, r.out)
+					}
 				}
 				if !strings.Contains(r.out, "have_pool=0") || !strings.Contains(r.out, "real="+filepath.Join(root, "dev", "sdb")) {
 					t.Errorf("the resolved line lacks the device facts:\n%s", r.out)
@@ -503,13 +613,13 @@ func TestZfs_PoolScriptRefusals(t *testing.T) {
 // with or without ZFS's -part1 suffix; the signature on the disk is then its own.
 func TestZfs_PoolScriptRerun(t *testing.T) {
 	script := zfsScripts(t)[cN1+" pool-n1"]
-	for name, vdev := range map[string]string{"whole": zSerial1, "part1": zSerial1 + "-part1"} {
+	for name, vdev := range map[string]string{"whole": "", "part1": "-part1"} {
 		t.Run(name, func(t *testing.T) {
 			root := zfsWorldRoot(t, zSerial1)
 			stubFile(t, root, "pool", "")
 			stubFile(t, root, "wipefs", "DEVICE OFFSET TYPE\nsdb 0x200 zfs_member\n") // the pool's own labels: not examined
 			stubFile(t, root, "lsblk-name", "sdb\nsdb1\n")
-			byid := filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_")
+			byid := filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_drive-scsi1")
 			stubFile(t, root, "zpool-status", "\t  "+byid+vdev+"  ONLINE  0 0 0\n")
 			r := runRemote(t, root, script, zfsCreateRewrites(), "")
 			if r.code != 0 || r.called("zpool create") != 0 || !strings.Contains(r.out, "have_pool=1") {
@@ -665,6 +775,111 @@ func TestZfs_VerifyAcceptsBooleanFlags(t *testing.T) {
 			if res := r.zfsEvidence(t, "result.txt"); r.code != 0 || strings.Contains(res, "RED") {
 				t.Fatalf("exit %d\n%s", r.code, res)
 			}
+		})
+	}
+}
+
+// Z7: each awk of the unit-serial check (the udev line, the sysfs line) has its
+// exit status checked, like the pool verify's: a failed read that still prints
+// the right answer is red.
+func TestZfs_AFailedAwkInTheUnitSerialCheckIsRed(t *testing.T) {
+	for name, needle := range map[string]string{
+		"the udev line":  `$1 == "udev"`,
+		"the sysfs line": `$1 == "sysfs"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := nestedZfsWorld()
+			s := c.zfsSpec(t)
+			awkFailing(t, &s, needle)
+			r := runProbe(t, s)
+			res := r.zfsEvidence(t, "result.txt")
+			if r.code != 1 || strings.Count(res, "RED") != 2 ||
+				!strings.Contains(res, "RED the device behind pvh-n1's vdev carries unit serial") || !strings.Contains(res, "RED the device behind pvh-n2's vdev carries unit serial") {
+				t.Fatalf("exit %d, want exactly the two unit-serial checks red\n%s", r.code, res)
+			}
+			equalCalls(t, "steps", steps(sshCalls(t, r)), zfsStepsBeforeStorage)
+		})
+	}
+}
+
+// The unit-serial probe the verify sends is what it says: it resolves the by-id
+// path (not /dev/sdb), reads the serial from udev and from sysfs, and resolves
+// the vdev zpool status shows (minus -part1) to a device and a major:minor, each
+// with its exit status checked, and prints all of it for the check.
+func TestZfs_TheUnitProbeIsExecuted(t *testing.T) {
+	script := remoteScriptFor(t, cN1+" verify-unit-n1")
+	const byid = "scsi-0QEMU_QEMU_HARDDISK_drive-scsi1"
+	for name, tc := range map[string]struct {
+		edit func(t *testing.T, root string)
+		out  func(root string) string // "" = not compared
+		code int
+	}{
+		"green": {func(t *testing.T, root string) {}, func(root string) string {
+			return "udev=pvhzfs690\nsysfs=pvhzfs690\nreal=" + root + "/dev/sdb\nmm=8:16\nvreal=" + root + "/dev/sdb\nvmm=8:16\n"
+		}, 0},
+		"vdev is another link, another device": {func(t *testing.T, root string) {
+			os.WriteFile(filepath.Join(root, "dev", "sdc"), nil, 0o600)
+			os.Symlink(filepath.Join(root, "dev", "sdc"), filepath.Join(root, "byid", "other"))
+			stubFile(t, root, "zpool-status", "\t  "+root+"/byid/other-part1  ONLINE  0 0 0\n")
+			stubFile(t, root, "mm-sdc", "8:32\n")
+		}, func(root string) string {
+			return "udev=pvhzfs690\nsysfs=pvhzfs690\nreal=" + root + "/dev/sdb\nmm=8:16\nvreal=" + root + "/dev/sdc\nvmm=8:32\n"
+		}, 0},
+		"sysfs file gone":    {func(t *testing.T, root string) { os.Remove(filepath.Join(root, "sys/block/sdb/device/serial")) }, nil, 1},
+		"by-id path gone":    {func(t *testing.T, root string) { os.Remove(filepath.Join(root, "byid", byid)) }, nil, 1},
+		"udevadm missing":    {func(t *testing.T, root string) { os.Remove(filepath.Join(root, "bin", "udevadm")) }, nil, 1},
+		"zpool status fails": {func(t *testing.T, root string) { stubFile(t, root, "zpool-status.rc", "1") }, nil, 1},
+		"vdev path resolves to nothing": {func(t *testing.T, root string) {
+			stubFile(t, root, "zpool-status", "\t  "+root+"/nodir/x-part1  ONLINE  0 0 0\n")
+		}, nil, 1},
+		"stat fails on the by-id device": {func(t *testing.T, root string) { stubFile(t, root, "mm-sdb", "FAIL\n") }, nil, 1},
+		"stat fails on the vdev device":  {func(t *testing.T, root string) { stubFile(t, root, "mm-sdb", "8:16\nFAIL\n") }, nil, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := zfsWorldRoot(t, zSerial1)
+			stubFile(t, root, "zpool-status", "\t  "+root+"/byid/"+byid+"-part1  ONLINE  0 0 0\n")
+			tc.edit(t, root)
+			r := runRemote(t, root, script, [][2]string{{zByID, "$R/byid/" + byid}, {"/sys/block/", "$R/sys/block/"}}, "")
+			if r.code != tc.code {
+				t.Fatalf("exit %d (want %d)\n%s", r.code, tc.code, r.out)
+			}
+			if tc.out != nil && r.out != tc.out(root) {
+				t.Fatalf("out %q\nwant %q", r.out, tc.out(root))
+			}
+		})
+	}
+}
+
+func remoteScriptFor(t *testing.T, key string) string {
+	t.Helper()
+	m := zfsScripts(t)
+	s, ok := m[key]
+	if !ok {
+		t.Fatalf("no %s script", key)
+	}
+	return s
+}
+
+// Z8: each awk of the same-device check (real, mm, vreal, vmm) has its exit
+// status checked: a failed read that still prints the right answer is red.
+func TestZfs_AFailedAwkInTheSameDeviceCheckIsRed(t *testing.T) {
+	for name, needle := range map[string]string{
+		"real":  `$1 == "real"`,
+		"mm":    `$1 == "mm"`,
+		"vreal": `$1 == "vreal"`,
+		"vmm":   `$1 == "vmm"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := nestedZfsWorld()
+			s := c.zfsSpec(t)
+			awkFailing(t, &s, needle)
+			r := runProbe(t, s)
+			res := r.zfsEvidence(t, "result.txt")
+			if r.code != 1 || strings.Count(res, "RED") != 2 ||
+				!strings.Contains(res, "RED pvh-n1's vdev resolves to the same device") || !strings.Contains(res, "RED pvh-n2's vdev resolves to the same device") {
+				t.Fatalf("exit %d, want exactly the two same-device checks red\n%s", r.code, res)
+			}
+			equalCalls(t, "steps", steps(sshCalls(t, r)), zfsStepsBeforeStorage)
 		})
 	}
 }
