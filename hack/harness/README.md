@@ -158,9 +158,11 @@ Each step relies on the ones before it:
   name on every node: the serial is the SCSI unit serial and is NOT in the by-id
   name; measured live). zfs.sh finds the disk by that path and nothing else and
   proves it is THIS node's disk by its unit serial: udev's `ID_SCSI_SERIAL` and
-  `/sys/block/<dev>/device/serial` must BOTH be `pvhzfs<vmid>`. It refuses (never
+  the serial in `/sys/block/<dev>/device/vpd_pg80` (the SCSI unit-serial VPD page,
+  bytes `00 80 00 <L>` then exactly L bytes; there is no sysfs `serial` file on
+  these guests) must BOTH be `pvhzfs<vmid>`. It refuses (never
   falls back to `/dev/sdb` or another name) when the path is absent, either
-  serial is absent, empty, unreadable or different, the device is the installer
+  serial is absent, empty, unreadable, malformed (wrong page code, length 0, a short read) or different, the device is the installer
   disk, an LVM PV, mounted, the wrong size, or carries a signature or partition
   (unless `pvhpool` is already on exactly that device). It prints what it
   resolved (both unit serials, `ID_SERIAL`, `ID_PATH`) before it creates

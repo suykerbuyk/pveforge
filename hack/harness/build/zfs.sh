@@ -21,15 +21,18 @@
 # The step REFUSES, and never falls back to another name or to /dev/sdb, when:
 #   - zpool/zfs is not installed or the zfs module does not load;
 #   - the by-id path is absent;
-#   - udev's ID_SCSI_SERIAL, or /sys/block/<dev>/device/serial, is absent,
-#     empty, unreadable, or not pvhzfs<vmid> (BOTH must equal it);
+#   - udev's ID_SCSI_SERIAL, or the serial in /sys/block/<dev>/device/vpd_pg80
+#     (the SCSI unit-serial VPD page: bytes 00 80 00 <L>, then exactly L bytes of
+#     serial; there is NO sysfs "serial" file on these guests), is absent, empty,
+#     unreadable, malformed (wrong page code, L = 0, a short read) or not
+#     pvhzfs<vmid> (BOTH must equal it);
 #   - the device is the installer disk (the root filesystem's disk), is a LVM
 #     physical volume, is mounted or holds a mounted child;
 #   - its size is not NODE_ZFS_GIB;
 #   - it carries any signature (wipefs -n) or child partition, unless pvhpool
 #     already sits on exactly that device (a rerun); a pvhpool on any other
 #     device is refused.
-# The resolved by-id name, real device, the unit serial as udev and sysfs read it,
+# The resolved by-id name, real device, the unit serial as udev and vpd_pg80 read it,
 # ID_SERIAL / ID_SERIAL_SHORT, size and ID_PATH are printed
 # BEFORE zpool create runs, so the evidence holds what was resolved even when
 # the create is the thing that fails. Then, per node: the ARC cap
@@ -45,7 +48,7 @@
 # with no pvesm add): per node, `zpool status -P pvhpool` is ONLINE with "No
 # known data errors" and lists exactly one vdev, the drive-id by-id path
 # (ZFS's -part1 suffix allowed), ONLINE; the device behind that path carries the
-# node's unit serial (udev and sysfs); and the vdev path, minus -part1, resolves
+# node's unit serial (udev and vpd_pg80); and the vdev path, minus -part1, resolves
 # to the SAME device (path and major:minor) as the by-id path does. After the
 # add, through the API: the storage config names pool pvhpool, type zfspool, not
 # shared, nodes pvh-n1 and pvh-n2; each node's storage status is zfspool,
@@ -183,6 +186,37 @@ step() { # host name script
 # creating step, so what is measured is what is created on. @SERIAL@ and @GIB@
 # are digits and [a-z0-9], checked above; @BYID@ is a constant (the drive-id
 # by-id path, the same on every node). ----
+# vpd_hex prints the hex of the unit serial in a SCSI VPD page 0x80 file, and
+# refuses (non-zero, a message on stderr) when the file is missing or unreadable,
+# is shorter than its 4-byte header, has a page code other than 0x80, a page
+# length above 255 or equal to 0, or holds fewer than 4+L bytes. It takes EXACTLY
+# the L bytes at offset 4 as the serial: a trailing byte beyond L is not part of
+# it. The file is read once (cat | od), which works on sysfs, where a file's
+# stat size is not its length; a failed read counts (the pipeline's status).
+# hex_of prints the hex of a string, so the two compare as bytes.
+read -r -d '' VPD_FN <<'REMOTE' || true
+vpd_hex() { # file
+	local f=$1 bytes len i hex=
+	[ -r "$f" ] || { echo "REFUSED: $f is missing or unreadable" >&2; return 1; }
+	bytes=$(cat "$f" | od -An -tu1 -v) || { echo "REFUSED: cannot read $f" >&2; return 1; }
+	set -- $bytes
+	[ "$#" -ge 4 ] || { echo "REFUSED: $f is shorter than its 4-byte header" >&2; return 1; }
+	[ "$2" = 128 ] || { echo "REFUSED: $f has page code $2, not 128 (0x80)" >&2; return 1; }
+	[ "$3" = 0 ] || { echo "REFUSED: $f has a page length above 255" >&2; return 1; }
+	len=$4
+	[ "$len" -gt 0 ] || { echo "REFUSED: $f has a zero-length serial" >&2; return 1; }
+	[ "$#" -ge $((4 + len)) ] || { echo "REFUSED: $f is short: $len serial bytes announced, $(($# - 4)) present" >&2; return 1; }
+	shift 4
+	for ((i = 1; i <= len; i++)); do hex+=$(printf '%02x' "${!i}"); done
+	printf '%s' "$hex"
+}
+hex_of() { # string
+	local s=$1 i h=
+	for ((i = 0; i < ${#s}; i++)); do h+=$(printf '%02x' "'${s:i:1}"); done
+	printf '%s' "$h"
+}
+REMOTE
+
 read -r -d '' RESOLVE <<'REMOTE' || true
 refuse() { echo "REFUSED: $*" >&2; exit 1; }
 serial=@SERIAL@
@@ -202,12 +236,12 @@ id_serial=$(printf '%s\n' "$props" | sed -n 's/^ID_SERIAL=//p')
 id_path=$(printf '%s\n' "$props" | sed -n 's/^ID_PATH=//p')
 # The identity proof: the by-id name is the drive id and says nothing about
 # WHICH disk this is, so the unit serial PVE set (serial=pvhzfs<vmid>) must be
-# what BOTH udev and sysfs report for the device behind it.
-unit_sys=$(cat "/sys/block/${real##*/}/device/serial") || refuse "cannot read the unit serial of $real from sysfs"
+# what BOTH udev and the kernel's VPD page 0x80 report for the device behind it.
 [ -n "$unit_udev" ] || refuse "udev reports no ID_SCSI_SERIAL for $real"
-[ -n "$unit_sys" ] || refuse "sysfs reports no unit serial for $real"
 [ "$unit_udev" = "$serial" ] || refuse "udev ID_SCSI_SERIAL of $real is '$unit_udev', not $serial"
-[ "$unit_sys" = "$serial" ] || refuse "sysfs unit serial of $real is '$unit_sys', not $serial"
+unit_vpd=$(vpd_hex "/sys/block/${real##*/}/device/vpd_pg80") || refuse "cannot read the unit serial of $real from vpd_pg80"
+want_hex=$(hex_of "$serial")
+[ "$unit_vpd" = "$want_hex" ] || refuse "the vpd_pg80 unit serial of $real is hex '$unit_vpd', not $serial (hex '$want_hex')"
 # Each probe's exit status, and the output it must have, is part of the
 # refusal: a probe that fails or prints nothing is NOT "the disk is clean".
 root_src=$(findmnt -n -o SOURCE /) || refuse "cannot read the root filesystem's source (findmnt failed)"
@@ -243,10 +277,10 @@ else
 	[ -n "$names" ] || refuse "lsblk printed nothing for $real"
 	[ "$(printf '%s\n' "$names" | wc -l)" = 1 ] || refuse "$real has child partitions: left alone"
 fi
-echo "RESOLVED serial=$serial dev=$dev real=$real real_mm=$real_mm unit_udev=$unit_udev unit_sys=$unit_sys id_serial=$id_serial id_serial_short=$id_short size=$size id_path=$id_path have_pool=$have_pool"
+echo "RESOLVED serial=$serial dev=$dev real=$real real_mm=$real_mm unit_udev=$unit_udev unit_vpd_hex=$unit_vpd id_serial=$id_serial id_serial_short=$id_short size=$size id_path=$id_path have_pool=$have_pool"
 REMOTE
 resolve_for() { # serial
-	local s=${RESOLVE//@SERIAL@/$1}
+	local s=$VPD_FN$'\n'${RESOLVE//@SERIAL@/$1}
 	s=${s//@GIB@/$GIB}
 	printf '%s' "${s//@BYID@/$BYID}"
 }
@@ -295,23 +329,23 @@ ev() { # name
 harness_evidence_check "fetch zpool-n1" fetch n1 verify-zpool-n1 'zpool status -P pvhpool'
 harness_evidence_check "fetch zpool-n2" fetch n2 verify-zpool-n2 'zpool status -P pvhpool'
 # The device behind the vdev's by-id path is re-proved by its unit serial (the
-# path is the same on every node and carries no serial): udev and sysfs both. The
+# path is the same on every node and carries no serial): udev and vpd_pg80 both. The
 # SAME probe resolves the vdev zpool status shows (minus -part1) and reports its
 # path and major:minor beside the by-id path's, so the check can require that
 # they are one device.
-unit_probe="
+unit_probe="$VPD_FN
 real=\$(readlink -f $BYID) || exit 1
 [ -n \"\$real\" ] || exit 1
 mm=\$(stat -c '%t:%T' \"\$real\") || exit 1
 u=\$(udevadm info --query=property --name=\"\$real\" | sed -n 's/^ID_SCSI_SERIAL=//p') || exit 1
-y=\$(cat \"/sys/block/\${real##*/}/device/serial\") || exit 1
+y=\$(vpd_hex \"/sys/block/\${real##*/}/device/vpd_pg80\") || exit 1
 st=\$(zpool status -P pvhpool) || exit 1
 vdev=\$(printf '%s\n' \"\$st\" | awk '\$1 ~ /^\\// { print \$1 }') || exit 1
 vdev=\${vdev%-part1}
 vreal=\$(readlink -f \"\$vdev\") || exit 1
 [ -n \"\$vreal\" ] || exit 1
 vmm=\$(stat -c '%t:%T' \"\$vreal\") || exit 1
-printf 'udev=%s\nsysfs=%s\nreal=%s\nmm=%s\nvreal=%s\nvmm=%s\n' \"\$u\" \"\$y\" \"\$real\" \"\$mm\" \"\$vreal\" \"\$vmm\"
+printf 'udev=%s\nvpd=%s\nreal=%s\nmm=%s\nvreal=%s\nvmm=%s\n' \"\$u\" \"\$y\" \"\$real\" \"\$mm\" \"\$vreal\" \"\$vmm\"
 "
 harness_evidence_check "fetch unit-n1" fetch n1 verify-unit-n1 "$unit_probe"
 harness_evidence_check "fetch unit-n2" fetch n2 verify-unit-n2 "$unit_probe"
@@ -328,14 +362,20 @@ pool_on_device() { # n1|n2
 	[ "$state" = ONLINE ] && [ "$errs" = "No known data errors" ] || return 1
 	[ "$rows" = "$want ONLINE" ] || [ "$rows" = "$want-part1 ONLINE" ]
 }
-# unit_serial_ok: udev and sysfs BOTH report the node's unit serial for the
+# hex_of: the hex of a string (the probe prints the serial bytes as hex).
+hex_of() { # string
+	local s=$1 i h=
+	for ((i = 0; i < ${#s}; i++)); do h+=$(printf '%02x' "'${s:i:1}"); done
+	printf '%s' "$h"
+}
+# unit_serial_ok: udev and the VPD page 0x80 BOTH report the node's unit serial for the
 # device behind the by-id path; a missing, empty or different one is red.
 unit_serial_ok() { # n1|n2 serial
 	local f u y
 	f=$(ev "verify-unit-$1")
 	u=$("$HB_TOOL_AWK" -F= '$1 == "udev" { print $2 }' "$f") || return 1
-	y=$("$HB_TOOL_AWK" -F= '$1 == "sysfs" { print $2 }' "$f") || return 1
-	[ -n "$u" ] && [ -n "$y" ] && [ "$u" = "$2" ] && [ "$y" = "$2" ]
+	y=$("$HB_TOOL_AWK" -F= '$1 == "vpd" { print $2 }' "$f") || return 1
+	[ -n "$u" ] && [ -n "$y" ] && [ "$u" = "$2" ] && [ "$y" = "$(hex_of "$2")" ]
 }
 # same_device: the vdev zpool status shows resolves to the SAME device as the
 # by-id path does, by path AND by major:minor, read by the probe on the node.
@@ -350,8 +390,8 @@ same_device() { # n1|n2
 }
 harness_evidence_check "pvhpool on pvh-n1 is ONLINE with no errors, one ONLINE vdev: the by-id path" pool_on_device n1
 harness_evidence_check "pvhpool on pvh-n2 is ONLINE with no errors, one ONLINE vdev: the by-id path" pool_on_device n2
-harness_evidence_check "the device behind pvh-n1's vdev carries unit serial $SERIAL_N1 (udev and sysfs)" unit_serial_ok n1 "$SERIAL_N1"
-harness_evidence_check "the device behind pvh-n2's vdev carries unit serial $SERIAL_N2 (udev and sysfs)" unit_serial_ok n2 "$SERIAL_N2"
+harness_evidence_check "the device behind pvh-n1's vdev carries unit serial $SERIAL_N1 (udev and vpd_pg80)" unit_serial_ok n1 "$SERIAL_N1"
+harness_evidence_check "the device behind pvh-n2's vdev carries unit serial $SERIAL_N2 (udev and vpd_pg80)" unit_serial_ok n2 "$SERIAL_N2"
 harness_evidence_check "pvh-n1's vdev resolves to the same device as the by-id path (path and major:minor)" same_device n1
 harness_evidence_check "pvh-n2's vdev resolves to the same device as the by-id path (path and major:minor)" same_device n2
 if [ "$HARNESS_EVIDENCE_FAIL" != 0 ]; then

@@ -1,6 +1,7 @@
 package sourceguard
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,12 +40,41 @@ var (
 	zDisks        = `[{"name":"pvhpool","size":85899345920,"alloc":1048576,"free":85898297344,"frag":0,"dedup":1,"health":"ONLINE"}]`
 )
 
-// zUnit builds a verify-unit answer: the unit serial as udev and sysfs read it,
+// zVPD is a SCSI VPD page 0x80 file as the kernel exposes it: 00 80 00 <L>, then
+// L bytes of serial. The measured pvh-n1 file is zVPD("pvhzfs690"): the bytes
+// 00 80 00 09 70 76 68 7a 66 73 36 39 30.
+func zVPD(serial string) []byte { return append([]byte{0, 0x80, 0, byte(len(serial))}, serial...) }
+
+// zHex is the hex the probe prints for a serial's bytes ("" stays empty).
+func zHex(s string) string {
+	h := ""
+	for _, c := range []byte(s) {
+		h += fmt.Sprintf("%02x", c)
+	}
+	return h
+}
+
+// writeVPD writes the fixture vpd_pg80 of the sandbox's /dev/sdb.
+func writeVPD(t *testing.T, root string, b []byte) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, "sys/block/sdb/device/vpd_pg80"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// zUnit builds a verify-unit answer: the unit serial as udev and vpd_pg80 read it,
 // then the by-id path's resolution (real, mm) and the vdev's (vreal, vmm). The
 // defaults are the green ones; a field is omitted by passing "-".
+func zHexOrOmit(y string) string {
+	if y == "-" {
+		return "-"
+	}
+	return zHex(y)
+}
+
 func zUnit(u, y, r, m, vr, vm string) string {
 	var b strings.Builder
-	for _, kv := range [][2]string{{"udev", u}, {"sysfs", y}, {"real", r}, {"mm", m}, {"vreal", vr}, {"vmm", vm}} {
+	for _, kv := range [][2]string{{"udev", u}, {"vpd", zHexOrOmit(y)}, {"real", r}, {"mm", m}, {"vreal", vr}, {"vmm", vm}} {
 		if kv[1] != "-" {
 			b.WriteString(kv[0] + "=" + kv[1] + "\n")
 		}
@@ -259,14 +289,16 @@ func TestZfs_EachVerifyCheckFailsAlone(t *testing.T) {
 		"no state line":                    {"verify-zpool-n1", strings.Replace(zpoolStatusN1, " state: ONLINE\n", "", 1), "pvhpool on pvh-n1 is ONLINE with no errors"},
 		"no vdev line":                     {"verify-zpool-n1", "  pool: pvhpool\n state: ONLINE\n", "pvhpool on pvh-n1 is ONLINE with no errors"},
 		// The vdev path is the same on every node and carries no serial, so the
-		// DEVICE behind it is re-proved by its unit serial, read by udev AND sysfs.
-		"unit serial: another VM's on both": {"verify-unit-n1", zUnit("pvhzfs691", "pvhzfs691", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
-		"unit serial: udev empty":           {"verify-unit-n2", zUnit("", "pvhzfs691", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n2's vdev carries unit serial"},
-		"unit serial: sysfs empty":          {"verify-unit-n2", zUnit("pvhzfs691", "", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n2's vdev carries unit serial"},
-		"unit serial: udev wrong":           {"verify-unit-n1", zUnit("pvhzfs691", "pvhzfs690", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
-		"unit serial: sysfs wrong":          {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs691", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
-		"unit serial: no udev line":         {"verify-unit-n1", zUnit("-", "pvhzfs690", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
-		"unit serial: no sysfs line":        {"verify-unit-n2", zUnit("pvhzfs691", "-", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n2's vdev carries unit serial"},
+		// DEVICE behind it is re-proved by its unit serial, read by udev AND vpd_pg80.
+		"unit serial: another VM's on both":       {"verify-unit-n1", zUnit("pvhzfs691", "pvhzfs691", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
+		"unit serial: udev empty":                 {"verify-unit-n2", zUnit("", "pvhzfs691", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n2's vdev carries unit serial"},
+		"unit serial: vpd empty":                  {"verify-unit-n2", zUnit("pvhzfs691", "", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n2's vdev carries unit serial"},
+		"unit serial: udev wrong":                 {"verify-unit-n1", zUnit("pvhzfs691", "pvhzfs690", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
+		"unit serial: vpd wrong":                  {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs691", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
+		"unit serial: no udev line":               {"verify-unit-n1", zUnit("-", "pvhzfs690", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
+		"unit serial: vpd is the 8-byte pvhzfs69": {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs69", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
+		"unit serial: vpd has a trailing byte":    {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs690\n", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n1's vdev carries unit serial"},
+		"unit serial: no vpd line":                {"verify-unit-n2", zUnit("pvhzfs691", "-", "/dev/sdb", "8:16", "/dev/sdb", "8:16"), "the device behind pvh-n2's vdev carries unit serial"},
 		// The vdev zpool status shows must be the SAME device as the by-id path, by
 		// path AND by major:minor, as the probe on the node resolved them.
 		"vdev resolves to another device":    {"verify-unit-n1", zUnit("pvhzfs690", "pvhzfs690", "/dev/sdb", "8:16", "/dev/sdc", "8:16"), "pvh-n1's vdev resolves to the same device"},
@@ -380,7 +412,7 @@ func newZfsRoot(t *testing.T) string {
 	t.Helper()
 	root := newRemoteRoot(t)
 	bin := filepath.Join(root, "bin")
-	for _, tool := range []string{"readlink", "sed", "wc", "tr", "perl", "ln", "awk", "cat"} {
+	for _, tool := range []string{"readlink", "sed", "wc", "tr", "perl", "ln", "awk", "cat", "od"} {
 		p, err := exec.LookPath(tool)
 		if err != nil {
 			t.Fatal(err)
@@ -402,8 +434,8 @@ func newZfsRoot(t *testing.T) string {
 // zfsWorldRoot lays out a green device in the MEASURED shape: the by-id path is
 // the DRIVE-ID name (the same on every node) and links to $R/dev/sdb; udev
 // reports ID_SCSI_SERIAL, ID_SERIAL and ID_SERIAL_SHORT as in the live
-// measurement (zMeasuredUdev with the unit serial substituted); sysfs carries
-// the unit serial; the root is on sda, nothing is mounted, the size is 80 GiB.
+// measurement (zMeasuredUdev with the unit serial substituted); vpd_pg80 is the
+// measured byte pattern (00 80 00 09 + the serial); the root is on sda, nothing is mounted, the size is 80 GiB.
 func zfsWorldRoot(t *testing.T, serial string) string {
 	root := newZfsRoot(t)
 	for _, d := range []string{"byid", "dev", "sys/block/sdb/device"} {
@@ -412,9 +444,7 @@ func zfsWorldRoot(t *testing.T, serial string) string {
 	os.WriteFile(filepath.Join(root, "dev", "sdb"), nil, 0o600)
 	os.Symlink(filepath.Join(root, "dev", "sdb"), filepath.Join(root, "byid", "scsi-0QEMU_QEMU_HARDDISK_drive-scsi1"))
 	stubFile(t, root, "udev", strings.Replace(zMeasuredUdev, "ID_SCSI_SERIAL=pvhzfs690", "ID_SCSI_SERIAL="+serial, 1))
-	if err := os.WriteFile(filepath.Join(root, "sys/block/sdb/device/serial"), []byte(serial+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeVPD(t, root, zVPD(serial))
 	stubFile(t, root, "rootsrc", "/dev/mapper/pve-root\n")
 	stubFile(t, root, "lsblk-root", filepath.Join(root, "dev", "sda3")+"\n"+filepath.Join(root, "dev", "sda")+"\n/dev/mapper/pve-root\n")
 	stubFile(t, root, "size", "85899345920\n")
@@ -485,24 +515,59 @@ func TestZfs_PoolScriptRefusals(t *testing.T) {
 		"udevadm fails": {func(t *testing.T, root string) {
 			os.Remove(filepath.Join(root, "bin", "udevadm"))
 		}, "udevadm cannot read"},
-		"udev and sysfs agree on another VM's serial": {func(t *testing.T, root string) {
+		"udev and vpd agree on another VM's serial": {func(t *testing.T, root string) {
 			stubFile(t, root, "udev", strings.Replace(zMeasuredUdev, "ID_SCSI_SERIAL=pvhzfs690", "ID_SCSI_SERIAL=pvhzfs691", 1))
-			os.WriteFile(filepath.Join(root, "sys/block/sdb/device/serial"), []byte("pvhzfs691\n"), 0o600)
+			writeVPD(t, root, zVPD("pvhzfs691"))
 		}, "udev ID_SCSI_SERIAL of"},
-		"sysfs unit serial another VM's": {func(t *testing.T, root string) {
-			os.WriteFile(filepath.Join(root, "sys/block/sdb/device/serial"), []byte("pvhzfs691\n"), 0o600)
-		}, "sysfs unit serial of"},
-		"sysfs unit serial empty": {func(t *testing.T, root string) {
-			os.WriteFile(filepath.Join(root, "sys/block/sdb/device/serial"), []byte("\n"), 0o600)
-		}, "sysfs reports no unit serial"},
-		"sysfs serial file absent": {func(t *testing.T, root string) {
-			os.Remove(filepath.Join(root, "sys/block/sdb/device/serial"))
-		}, "cannot read the unit serial"},
-		// udev and sysfs DISAGREE (each right in turn): both must equal the serial.
-		"udev right, sysfs wrong": {func(t *testing.T, root string) {
-			os.WriteFile(filepath.Join(root, "sys/block/sdb/device/serial"), []byte("other\n"), 0o600)
-		}, "sysfs unit serial of"},
-		"sysfs right, udev wrong": {func(t *testing.T, root string) {
+		"vpd_pg80 absent": {func(t *testing.T, root string) {
+			os.Remove(filepath.Join(root, "sys/block/sdb/device/vpd_pg80"))
+		}, "is missing or unreadable|||cannot read the unit serial of"},
+		// readable by mode but the READ fails (a directory): the failed read counts.
+		"vpd_pg80 read fails": {func(t *testing.T, root string) {
+			f := filepath.Join(root, "sys/block/sdb/device/vpd_pg80")
+			os.Remove(f)
+			os.Mkdir(f, 0o700)
+		}, "REFUSED: cannot read /|||cannot read the unit serial of"},
+		"vpd_pg80 unreadable": {func(t *testing.T, root string) {
+			os.Chmod(filepath.Join(root, "sys/block/sdb/device/vpd_pg80"), 0)
+		}, "is missing or unreadable|||cannot read the unit serial of"},
+		"vpd_pg80 wrong page code 0x83": {func(t *testing.T, root string) {
+			writeVPD(t, root, append([]byte{0, 0x83, 0, 9}, "pvhzfs690"...))
+		}, "has page code 131|||cannot read the unit serial of"},
+		"vpd_pg80 length 0": {func(t *testing.T, root string) {
+			writeVPD(t, root, append([]byte{0, 0x80, 0, 0}, "pvhzfs690"...))
+		}, "zero-length serial|||cannot read the unit serial of"},
+		"vpd_pg80 header only": {func(t *testing.T, root string) {
+			writeVPD(t, root, []byte{0, 0x80, 0, 9})
+		}, "is short: 9 serial bytes announced, 0 present|||cannot read the unit serial of"},
+		"vpd_pg80 shorter than its header": {func(t *testing.T, root string) {
+			writeVPD(t, root, []byte{0, 0x80, 0})
+		}, "shorter than its 4-byte header|||cannot read the unit serial of"},
+		"vpd_pg80 L larger than the rest": {func(t *testing.T, root string) {
+			writeVPD(t, root, append([]byte{0, 0x80, 0, 12}, "pvhzfs690"...))
+		}, "is short: 12 serial bytes announced, 9 present|||cannot read the unit serial of"},
+		"vpd_pg80 length above 255": {func(t *testing.T, root string) {
+			writeVPD(t, root, append([]byte{0, 0x80, 1, 9}, "pvhzfs690"...))
+		}, "page length above 255|||cannot read the unit serial of"},
+		// L is honoured: 00 80 00 08 + "pvhzfs690" is the 8-byte serial "pvhzfs69", which
+		// is NOT the node's serial even though the 9 bytes after the header match it.
+		"vpd_pg80 trailing byte beyond L": {func(t *testing.T, root string) {
+			writeVPD(t, root, append([]byte{0, 0x80, 0, 8}, "pvhzfs690"...))
+		}, "the vpd_pg80 unit serial of"},
+		"vpd_pg80 serial with a trailing newline": {func(t *testing.T, root string) {
+			writeVPD(t, root, append([]byte{0, 0x80, 0, 10}, "pvhzfs690\n"...))
+		}, "the vpd_pg80 unit serial of"},
+		"vpd_pg80 another VM's serial": {func(t *testing.T, root string) {
+			writeVPD(t, root, zVPD("pvhzfs691"))
+		}, "the vpd_pg80 unit serial of"},
+		"vpd_pg80 empty file": {func(t *testing.T, root string) {
+			writeVPD(t, root, nil)
+		}, "shorter than its 4-byte header|||cannot read the unit serial of"},
+		// udev and vpd_pg80 DISAGREE (each right in turn): both must equal the serial.
+		"udev right, vpd wrong": {func(t *testing.T, root string) {
+			writeVPD(t, root, zVPD("other0000"))
+		}, "the vpd_pg80 unit serial of"},
+		"vpd right, udev wrong": {func(t *testing.T, root string) {
 			stubFile(t, root, "udev", strings.Replace(zMeasuredUdev, "ID_SCSI_SERIAL=pvhzfs690", "ID_SCSI_SERIAL=other", 1))
 		}, "udev ID_SCSI_SERIAL of"},
 		"the installer disk": {func(t *testing.T, root string) {
@@ -580,8 +645,8 @@ func TestZfs_PoolScriptRefusals(t *testing.T) {
 					t.Errorf("RESOLVED (%d) must precede zpool create (%d):\n%s", i, j, r.out)
 				}
 				// The exact measured udev shape is GREEN, and its facts are recorded:
-				// the unit serial by udev and by sysfs, and the (serial-less) ID_SERIAL pair.
-				for _, w := range []string{"unit_udev=" + zSerial1, "unit_sys=" + zSerial1, "id_serial=0QEMU_QEMU_HARDDISK_drive-scsi1", "id_serial_short=drive-scsi1", "id_path=pci-0000:01:02.0-scsi-0:0:0:1"} {
+				// the unit serial by udev and by vpd_pg80 (hex), and the (serial-less) ID_SERIAL pair.
+				for _, w := range []string{"unit_udev=" + zSerial1, "unit_vpd_hex=" + zHex(zSerial1), "id_serial=0QEMU_QEMU_HARDDISK_drive-scsi1", "id_serial_short=drive-scsi1", "id_path=pci-0000:01:02.0-scsi-0:0:0:1"} {
 					if !strings.Contains(r.out, w) {
 						t.Errorf("the resolved line lacks %q:\n%s", w, r.out)
 					}
@@ -596,7 +661,15 @@ func TestZfs_PoolScriptRefusals(t *testing.T) {
 				}
 				return
 			}
-			if r.code != 1 || !strings.Contains(r.out, "REFUSED: ") || !strings.Contains(r.out, tc.want) {
+			// want may hold several required fragments, separated by "|||": the
+			// function's own message AND the caller's refusal, so a caller that
+			// swallowed the function's failure (and refused later for another reason)
+			// is not mistaken for one that honoured it.
+			okOut := r.code == 1 && strings.Contains(r.out, "REFUSED: ")
+			for _, w := range strings.Split(tc.want, "|||") {
+				okOut = okOut && strings.Contains(r.out, w)
+			}
+			if !okOut {
 				t.Fatalf("exit %d, want a refusal containing %q\n%s", r.code, tc.want, r.out)
 			}
 			if r.called("zpool create") != 0 || strings.Contains(r.out, "ZPOOL-CREATE") {
@@ -779,13 +852,13 @@ func TestZfs_VerifyAcceptsBooleanFlags(t *testing.T) {
 	}
 }
 
-// Z7: each awk of the unit-serial check (the udev line, the sysfs line) has its
+// Z7: each awk of the unit-serial check (the udev line, the vpd line) has its
 // exit status checked, like the pool verify's: a failed read that still prints
 // the right answer is red.
 func TestZfs_AFailedAwkInTheUnitSerialCheckIsRed(t *testing.T) {
 	for name, needle := range map[string]string{
-		"the udev line":  `$1 == "udev"`,
-		"the sysfs line": `$1 == "sysfs"`,
+		"the udev line": `$1 == "udev"`,
+		"the vpd line":  `$1 == "vpd"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := nestedZfsWorld()
@@ -803,7 +876,7 @@ func TestZfs_AFailedAwkInTheUnitSerialCheckIsRed(t *testing.T) {
 }
 
 // The unit-serial probe the verify sends is what it says: it resolves the by-id
-// path (not /dev/sdb), reads the serial from udev and from sysfs, and resolves
+// path (not /dev/sdb), reads the serial from udev and from vpd_pg80, and resolves
 // the vdev zpool status shows (minus -part1) to a device and a major:minor, each
 // with its exit status checked, and prints all of it for the check.
 func TestZfs_TheUnitProbeIsExecuted(t *testing.T) {
@@ -815,7 +888,7 @@ func TestZfs_TheUnitProbeIsExecuted(t *testing.T) {
 		code int
 	}{
 		"green": {func(t *testing.T, root string) {}, func(root string) string {
-			return "udev=pvhzfs690\nsysfs=pvhzfs690\nreal=" + root + "/dev/sdb\nmm=8:16\nvreal=" + root + "/dev/sdb\nvmm=8:16\n"
+			return "udev=pvhzfs690\nvpd=" + zHex("pvhzfs690") + "\nreal=" + root + "/dev/sdb\nmm=8:16\nvreal=" + root + "/dev/sdb\nvmm=8:16\n"
 		}, 0},
 		"vdev is another link, another device": {func(t *testing.T, root string) {
 			os.WriteFile(filepath.Join(root, "dev", "sdc"), nil, 0o600)
@@ -823,9 +896,20 @@ func TestZfs_TheUnitProbeIsExecuted(t *testing.T) {
 			stubFile(t, root, "zpool-status", "\t  "+root+"/byid/other-part1  ONLINE  0 0 0\n")
 			stubFile(t, root, "mm-sdc", "8:32\n")
 		}, func(root string) string {
-			return "udev=pvhzfs690\nsysfs=pvhzfs690\nreal=" + root + "/dev/sdb\nmm=8:16\nvreal=" + root + "/dev/sdc\nvmm=8:32\n"
+			return "udev=pvhzfs690\nvpd=" + zHex("pvhzfs690") + "\nreal=" + root + "/dev/sdb\nmm=8:16\nvreal=" + root + "/dev/sdc\nvmm=8:32\n"
 		}, 0},
-		"sysfs file gone":    {func(t *testing.T, root string) { os.Remove(filepath.Join(root, "sys/block/sdb/device/serial")) }, nil, 1},
+		"vpd file gone": {func(t *testing.T, root string) { os.Remove(filepath.Join(root, "sys/block/sdb/device/vpd_pg80")) }, nil, 1},
+		"vpd read fails": {func(t *testing.T, root string) {
+			f := filepath.Join(root, "sys/block/sdb/device/vpd_pg80")
+			os.Remove(f)
+			os.Mkdir(f, 0o700)
+		}, nil, 1},
+		"vpd wrong page code": {func(t *testing.T, root string) { writeVPD(t, root, append([]byte{0, 0x83, 0, 9}, "pvhzfs690"...)) }, nil, 1},
+		"vpd length 0":        {func(t *testing.T, root string) { writeVPD(t, root, append([]byte{0, 0x80, 0, 0}, "pvhzfs690"...)) }, nil, 1},
+		"vpd truncated":       {func(t *testing.T, root string) { writeVPD(t, root, []byte{0, 0x80, 0, 9, 'p'}) }, nil, 1},
+		"vpd length 8 of 9": {func(t *testing.T, root string) { writeVPD(t, root, append([]byte{0, 0x80, 0, 8}, "pvhzfs690"...)) }, func(root string) string {
+			return "udev=pvhzfs690\nvpd=" + zHex("pvhzfs69") + "\nreal=" + root + "/dev/sdb\nmm=8:16\nvreal=" + root + "/dev/sdb\nvmm=8:16\n"
+		}, 0},
 		"by-id path gone":    {func(t *testing.T, root string) { os.Remove(filepath.Join(root, "byid", byid)) }, nil, 1},
 		"udevadm missing":    {func(t *testing.T, root string) { os.Remove(filepath.Join(root, "bin", "udevadm")) }, nil, 1},
 		"zpool status fails": {func(t *testing.T, root string) { stubFile(t, root, "zpool-status.rc", "1") }, nil, 1},
