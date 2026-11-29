@@ -68,6 +68,7 @@ type snapshotFixture struct {
 	deleteCalls   int32
 
 	mu            sync.Mutex
+	seq           []string // "METHOD path" of every request, in arrival order
 	rollbackPaths []string
 	deletePaths   []string
 	deleteSeq     []string // snapshot names, in the order DELETEs arrived
@@ -117,6 +118,9 @@ func (f *snapshotFixture) handler(w http.ResponseWriter, r *http.Request) {
 	// default arm instead of being quietly accepted.
 	escSnapPath := fmt.Sprintf("/nodes/%s/qemu/%d/snapshot", url.PathEscape(f.node), f.vmid)
 	w.Header().Set("Content-Type", "application/json")
+	f.mu.Lock()
+	f.seq = append(f.seq, r.Method+" "+r.URL.Path)
+	f.mu.Unlock()
 
 	switch {
 	case r.URL.Path == snapPath && r.Method == http.MethodGet:

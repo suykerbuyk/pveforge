@@ -1,7 +1,9 @@
 package pve
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -94,18 +96,63 @@ func isPseudoEntryName(name string) bool {
 // UpdateConfig, SubResources) — every one of them routes through the nil
 // client and through the same handleResponse this package avoids.
 func (c *Client) ListSnapshots(ctx context.Context, node string, vmid int) ([]*proxmox.VirtualMachineSnapshot, error) {
+	entries, err := c.listSnapshotEntries(ctx, node, vmid)
+	if err != nil {
+		return nil, err
+	}
+	snaps := make([]*proxmox.VirtualMachineSnapshot, len(entries))
+	for i, e := range entries {
+		if e != nil { // a JSON null element stays nil, as before
+			snaps[i] = &e.VirtualMachineSnapshot
+		}
+	}
+	return snaps, nil
+}
+
+// snapshotListEntry is one element of PVE's snapshot list as this package
+// decodes it: go-proxmox's own snapshot type plus the one field that type
+// drops. PVE's snapshot_list appends the synthetic "current" entry with
+// `running => check_running($vmid)` (PVE/API2/Qemu.pm, snapshot_list), and
+// the go-proxmox struct has no field for it, so without this the guest's
+// run state — which the same read already carries, under the same VM.Audit
+// privilege — would be thrown away. Running is kept raw (not a Go int/bool)
+// so that anything other than a plain JSON 0 can be told apart from 0 and
+// fail closed; see guestSeenStopped.
+type snapshotListEntry struct {
+	proxmox.VirtualMachineSnapshot
+	Running json.RawMessage `json:"running"`
+}
+
+// listSnapshotEntries is the one GET of the snapshot list, and the shared
+// body of ListSnapshots and listSnapshotsVerifiableWithRunState: both must
+// see exactly one request and exactly the same null-payload refusal.
+func (c *Client) listSnapshotEntries(ctx context.Context, node string, vmid int) ([]*snapshotListEntry, error) {
 	if node == "" {
 		return nil, fmt.Errorf("list snapshots for vm %d: node is required", vmid)
 	}
-	var snaps []*proxmox.VirtualMachineSnapshot
+	var entries []*snapshotListEntry
 	path := fmt.Sprintf("/nodes/%s/qemu/%d/snapshot", url.PathEscape(node), vmid)
-	if err := c.pc.Get(ctx, path, &snaps); err != nil {
+	if err := c.pc.Get(ctx, path, &entries); err != nil {
 		return nil, fmt.Errorf("list snapshots for vm %d: %w", vmid, err)
 	}
-	if snaps == nil {
+	if entries == nil {
 		return nil, fmt.Errorf("list snapshots for vm %d: %w: list payload was null", vmid, ErrUnverifiableRead)
 	}
-	return snaps, nil
+	return entries, nil
+}
+
+// guestSeenStopped reports whether the list shows the guest stopped: the
+// "current" entry (exact name) is present AND its running field is the JSON
+// number 0. EVERY other shape — no "current" entry, no running field, null,
+// 1, "0", false, anything — is "not seen stopped", so the caller requires
+// vmstate, which is the behaviour before this rule existed. It fails closed.
+func guestSeenStopped(entries []*snapshotListEntry) bool {
+	for _, e := range entries {
+		if e != nil && e.Name == currentPseudoSnapshot {
+			return bytes.Equal(bytes.TrimSpace(e.Running), []byte("0"))
+		}
+	}
+	return false
 }
 
 // realSnapshots drops the "current" pseudo-entry from a ListSnapshots
@@ -231,6 +278,25 @@ func (e *ErrReservedSnapshotName) Error() string {
 // never a flag on this one, where the default could be flipped by a
 // caller who didn't understand the consequence.
 //
+// Run state. PVE saves RAM state only for a RUNNING guest: with vmstate=1 on
+// a stopped guest the snapshot is taken disk-only, silently, and the task
+// still succeeds (PVE/AbstractConfig.pm snapshot_prepare:
+// `if ($save_vmstate && __snapshot_check_running)`). So a stopped guest's
+// snapshot can never carry vmstate, and requiring it there is a false
+// failure. The rule: vmstate is required of the result UNLESS the
+// collision read (step 2) saw the guest stopped, i.e. its "current" entry
+// carried running=0 (guestSeenStopped). A missing "current" entry, a missing
+// running field or any other value is "not seen stopped" and vmstate is
+// required, so every uncertain case keeps the behaviour this function had
+// before the rule. vmstate=1 is still ALWAYS sent: if the guest starts
+// between that read and PVE taking its lock, PVE decides on its own live
+// state and still captures RAM, so the race cannot yield a silent
+// disk-only snapshot of a running guest. The converse race (running at the
+// read, stopped by the lock) fails closed with the vmstate error. Known PVE
+// limit: with vmstate=1 PVE refuses a guest configured with amd-sev,
+// intel-tdx or virtiofs even when it is stopped, before any snapshot
+// exists (check_non_migratable_resources keys on the parameter).
+//
 // description is sent only when non-empty.
 //
 // The write goes through RawRequest, not go-proxmox's own
@@ -255,7 +321,7 @@ func (e *ErrReservedSnapshotName) Error() string {
 //  3. POST, then WaitForTask on the returned UPID — PVE's snapshot create
 //     is asynchronous even when it completes near-instantly.
 //  4. A DUAL post-verify: the snapshot must be present in a fresh listing
-//     AND carry a non-zero Vmstate. Either check alone can pass on a
+//     AND, unless step 2 saw the guest stopped, carry a non-zero Vmstate. Either check alone can pass on a
 //     partially-successful snapshot — a disk-only snapshot that lost its
 //     RAM state still appears in the list, and a stale/rolled-back listing
 //     can be missing an entry whose vmstate nothing ever looked at (cite:
@@ -304,11 +370,16 @@ func (c *Client) CreateSnapshot(ctx context.Context, node string, vmid int, name
 	// check that REFUSES on presence, so an empty read — which go-proxmox
 	// hands back with a nil error for a 404/502/503/504/595-599 — would see
 	// no collision and let the POST through.
-	existing, err := c.listSnapshotsVerifiable(ctx, node, vmid)
+	//
+	// The SAME read supplies the run state (guestSeenStopped): no extra
+	// request. vmstate is required of the result unless this read saw the
+	// guest stopped; see the doc comment's "run state" paragraph.
+	existing, stopped, err := c.listSnapshotsVerifiableWithRunState(ctx, node, vmid)
 	if err != nil {
 		// Before the POST, the first write: a refusal that changed nothing.
 		return dispatch.Refuse(ctx, fmt.Errorf("create snapshot %q on vm %d: %w", name, vmid, err))
 	}
+	needVmstate := !stopped
 	for _, s := range realSnapshots(existing) {
 		if s.Name == name {
 			// Raised while the write gate is still closed (the POST below is
@@ -349,8 +420,8 @@ func (c *Client) CreateSnapshot(ctx context.Context, node string, vmid int, name
 		if s.Name != name {
 			continue
 		}
-		if s.Vmstate == 0 {
-			return fmt.Errorf("verify snapshot %q on vm %d: task reported success but the snapshot has no vm state captured (vmstate=0): it can restore disks only, not a running vm", name, vmid)
+		if s.Vmstate == 0 && needVmstate {
+			return fmt.Errorf("verify snapshot %q on vm %d: task reported success but the snapshot has no vm state captured (vmstate=0): the snapshot EXISTS and is disk-only, so it can restore disks only, not a running vm", name, vmid)
 		}
 		return nil
 	}
@@ -405,16 +476,32 @@ func (c *Client) CreateSnapshot(ctx context.Context, node string, vmid int, name
 // because the "current" refusal is a policy of the operations below, not
 // of a plain read.
 func (c *Client) listSnapshotsVerifiable(ctx context.Context, node string, vmid int) ([]*proxmox.VirtualMachineSnapshot, error) {
-	snaps, err := c.ListSnapshots(ctx, node, vmid)
+	snaps, _, err := c.listSnapshotsVerifiableWithRunState(ctx, node, vmid)
+	return snaps, err
+}
+
+// listSnapshotsVerifiableWithRunState is listSnapshotsVerifiable that also
+// reports whether the SAME list showed the guest stopped (guestSeenStopped).
+// One request, one decode: CreateSnapshot's collision read is where the
+// run state comes from, so no request is added and no privilege beyond the
+// VM.Audit the list already needs.
+func (c *Client) listSnapshotsVerifiableWithRunState(ctx context.Context, node string, vmid int) ([]*proxmox.VirtualMachineSnapshot, bool, error) {
+	entries, err := c.listSnapshotEntries(ctx, node, vmid)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	snaps := make([]*proxmox.VirtualMachineSnapshot, len(entries))
+	for i, e := range entries {
+		if e != nil {
+			snaps[i] = &e.VirtualMachineSnapshot
+		}
 	}
 	for _, s := range snaps {
 		if s != nil && s.Name == currentPseudoSnapshot {
-			return snaps, nil
+			return snaps, guestSeenStopped(entries), nil
 		}
 	}
-	return nil, fmt.Errorf("snapshot list for vm %d has no %q pseudo-entry, which PVE always includes for a live vm: %w", vmid, currentPseudoSnapshot, ErrUnverifiableRead)
+	return nil, false, fmt.Errorf("snapshot list for vm %d has no %q pseudo-entry, which PVE always includes for a live vm: %w", vmid, currentPseudoSnapshot, ErrUnverifiableRead)
 }
 
 // ErrNotNewestSnapshot reports that Rollback refused because snapshots

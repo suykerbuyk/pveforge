@@ -160,11 +160,26 @@ func newVMSnapshotCreateCmd() *cobra.Command {
 	var description string
 	cmd := &cobra.Command{
 		Use:   "create <target-id> <vmid> <name>",
-		Short: "Create a snapshot of a VM, with its RAM state",
-		Long: `Create a snapshot of a VM, with its RAM state (vmstate), and verify it is in
-the snapshot list afterwards. A name that already exists is refused, never
-adopted: the same name is not the same snapshot. The names "current" and
-"pending", in any case, are PVE's own and are refused before anything is sent.` + lockNote,
+		Short: "Create a snapshot of a VM, with its RAM state when the guest is running",
+		Long: `Create a snapshot of a VM, with its RAM state (vmstate) when the guest is
+running, and verify it is in the snapshot list afterwards. A name that already
+exists is refused, never adopted: the same name is not the same snapshot. The
+names "current" and "pending", in any case, are PVE's own and are refused
+before anything is sent.
+
+A stopped guest has no RAM state: PVE takes a disk-only snapshot, and that is
+success. The run state is read from the snapshot list this command already
+reads for the name check (the "current" entry's running field), before
+anything is sent. The snapshot must carry vmstate unless that read saw the
+guest stopped; a missing or unclear answer counts as running. A running guest
+whose snapshot comes back without vmstate fails (exit 1) and the message says
+the snapshot exists and is disk-only. vmstate=1 is always sent, so a guest
+that starts after that read still has its RAM captured.
+
+A guest configured with amd-sev, intel-tdx or virtiofs is refused by PVE when
+a snapshot asks for RAM state, even if the guest is stopped. PVE rejects the
+POST before the worker runs, so nothing is created; the command returns PVE's
+error.` + lockNote,
 		Args: cobra.ExactArgs(3),
 	}
 	addRosterFlag(cmd)

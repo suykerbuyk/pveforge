@@ -87,7 +87,15 @@ commit. Everything below is relative to that source distribution (up to commit
 
 ### Fixed
 
-- none
+- **`vm snapshot create` on a stopped guest now exits 0.** It used to take the
+  snapshot and then exit 1 ("no vm state captured (vmstate=0)"), because it
+  required RAM state of every guest and PVE saves RAM only for a running one.
+  vmstate is now required unless the snapshot list the command already reads
+  (the `current` entry's `running` field) shows the guest stopped; a missing or
+  unclear answer counts as running. A running guest whose snapshot has no
+  vmstate still exits 1. The exit set is unchanged, so this is not breaking.
+  PVE still refuses a guest configured with amd-sev, intel-tdx or virtiofs when
+  a snapshot asks for RAM state, stopped or not.
 
 ### Contract
 

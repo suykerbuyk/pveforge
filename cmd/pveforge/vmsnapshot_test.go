@@ -53,6 +53,13 @@ type snapshotFakePVE struct {
 	// ("running"/"stopped"); served for completeness. The rollback no longer
 	// reads it (the decider is Vmstate-only, U-RBSTOP finalized).
 	status string
+	// noRunning serves the list's "current" entry WITHOUT its running field,
+	// the shape the run-state rule must read as "not seen stopped".
+	noRunning bool
+	// dropVmstate makes the fake's create ignore vmstate=1 even for a running
+	// guest, the "running guest, snapshot came back disk-only" case PVE does
+	// not produce but the verify must still catch.
+	dropVmstate bool
 	// listFail makes the snapshot-list GET answer 500, to exercise the rollback's
 	// ListSnapshots pre-read error return.
 	listFail bool
@@ -137,7 +144,16 @@ func (f *snapshotFakePVE) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte("snapshot list read exploded"))
 			return
 		}
-		list := []map[string]any{{"name": "current", "description": "You are here!"}}
+		// PVE's snapshot_list appends {name:'current', running: check_running}.
+		cur := map[string]any{"name": "current", "description": "You are here!"}
+		if !f.noRunning {
+			if f.status == "stopped" {
+				cur["running"] = 0
+			} else {
+				cur["running"] = 1
+			}
+		}
+		list := []map[string]any{cur}
 		names := make([]string, 0, len(f.snaps))
 		for n := range f.snaps {
 			names = append(names, n)
@@ -165,7 +181,10 @@ func (f *snapshotFakePVE) serve(w http.ResponseWriter, r *http.Request) {
 		f.createForm = r.PostForm
 		f.nextTime += 100
 		vmstate := 0
-		if r.PostForm.Get("vmstate") == "1" {
+		// Honest fake (instrument #25): PVE saves RAM only for a RUNNING guest
+		// (AbstractConfig.pm: `$save_vmstate && __snapshot_check_running`), so
+		// a stopped guest's snapshot has vmstate 0 whatever the form says.
+		if r.PostForm.Get("vmstate") == "1" && f.status != "stopped" && !f.dropVmstate {
 			vmstate = 1
 		}
 		f.snaps[r.PostForm.Get("snapname")] = fakeSnap{snaptime: f.nextTime, vmstate: vmstate, desc: r.PostForm.Get("description")}
@@ -285,6 +304,57 @@ func TestVMSnapshot_S2_Create(t *testing.T) {
 	posts := f.count("POST " + snapBase + "/snapshot")
 	if code, _, stderr := snap(rp, "create", "qa-pve-01", "100", "a"); code != 4 || !strings.Contains(stderr, "already exists") || f.count("POST "+snapBase+"/snapshot") != posts {
 		t.Errorf("an existing name: exit %d, stderr %q; want a refusal with no POST", code, stderr)
+	}
+}
+
+// C1: a STOPPED guest's snapshot is success: exit 0, the same output, the POST
+// still carries vmstate=1, and the run state cost no request of its own (the
+// sequence is list, create, task polling, list; no status/current, no config).
+func TestVMSnapshot_C1_StoppedGuestIsSuccess(t *testing.T) {
+	f := newSnapshotFake(t, "a")
+	f.status = "stopped"
+	rp := f.start()
+	code, stdout, stderr := snap(rp, "create", "qa-pve-01", "100", "s1")
+	if want := "result=created\nsnapshot=s1\ntarget=qa-pve-01\nvmid=100\n"; code != 0 || stdout != want || stderr != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if f.snaps["s1"].vmstate != 0 {
+		t.Fatalf("fake is not honest: a stopped guest's snapshot has vmstate %d", f.snaps["s1"].vmstate)
+	}
+	if got := f.createForm.Get("vmstate"); got != "1" {
+		t.Errorf("create form vmstate = %q, want 1", got)
+	}
+	if n := f.count("GET " + snapBase + "/status/current"); n != 0 {
+		t.Errorf("%d status/current read(s), want 0: the run state comes from the snapshot list", n)
+	}
+	if n := f.count("GET " + snapBase + "/config"); n != 0 {
+		t.Errorf("%d config read(s), want 0", n)
+	}
+	if n := f.count("GET " + snapBase + "/snapshot"); n != 2 {
+		t.Errorf("%d snapshot list read(s), want 2 (collision + verify), as on main", n)
+	}
+}
+
+// C2: a RUNNING guest whose snapshot has no vmstate still fails (exit 1), and
+// says the snapshot exists. And an unclear run state (no running field) is
+// treated as running even when the guest is in fact stopped.
+func TestVMSnapshot_C2_RunningWithoutVmstateAndUnclearStateFail(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*snapshotFakePVE)
+	}{
+		{"running, vmstate dropped", func(f *snapshotFakePVE) { f.dropVmstate = true }},
+		{"stopped, but no running field", func(f *snapshotFakePVE) { f.status = "stopped"; f.noRunning = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSnapshotFake(t, "a")
+			tc.setup(f)
+			rp := f.start()
+			code, stdout, stderr := snap(rp, "create", "qa-pve-01", "100", "s1")
+			if code != 1 || stdout != "" || !strings.Contains(stderr, "vmstate") || !strings.Contains(stderr, "EXISTS") {
+				t.Fatalf("exit %d, stdout %q, stderr %q; want exit 1 naming vmstate and that the snapshot EXISTS", code, stdout, stderr)
+			}
+		})
 	}
 }
 

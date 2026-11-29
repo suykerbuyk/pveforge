@@ -337,8 +337,10 @@ func (c *Client) ClaimedVolumes(ctx context.Context, node string, vmid int) (map
 			return nil, fmt.Errorf("claimed volumes for vmid %d: %w", vmid, err)
 		}
 		// Snapshot vmstate backstop (NEW-13): the snapshot LIST entry's
-		// Vmstate flag is PVE's own witness (the same oracle CreateSnapshot
-		// gates on, snapshot.go) that a vm-<vmid>-state-<snap> volume exists.
+		// Vmstate flag is PVE's own witness that a vm-<vmid>-state-<snap>
+		// volume exists (CreateSnapshot reads the same flag, snapshot.go,
+		// and requires it of a running guest only: a stopped guest's
+		// snapshot legitimately has none, and then this branch is not taken).
 		// Refuse when it asserts one and the section carries no vmstate volid.
 		if s.Vmstate != 0 && firstCommaVolid(cr.vmstate) == "" {
 			return nil, fmt.Errorf("claimed volumes for vmid %d: %w: snapshot %q list reports vmstate=%d but its section carries no vmstate volid", vmid, ErrUnverifiableRead, s.Name, s.Vmstate)
