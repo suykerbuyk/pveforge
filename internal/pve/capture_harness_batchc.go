@@ -16,9 +16,13 @@
 // evalCrossNodeCreate) so the invariant has a single line to mutation-test,
 // exactly as classifyVMList / isAgentOff / classifyAbsence do for Batch A.
 //
-// Scope: C1/C2 settle volid identity and the claimed-surface gap on nested
-// `local-lvm` (lvmthin) ONLY; the operator's production ZFS backend is unproven
-// by this unit (item 79). C4 is create/oracle-side, not a free gate.
+// Scope: C1/C2 first settled volid identity and the claimed-surface gap on
+// nested `local-lvm` (lvmthin) (2026-10-23). C1's linked-clone volid identity
+// was then measured on nested `pvh-zfs` (zfspool, 2026-11-28; item 79; X8 live
+// phase 1, attempt 3: vault task pveforge-harness-x8-nested-zfs-storage, section
+// "Live phase 1 (attempt 3): PASSED"): see CloneVolidCapture. C2 (vmstate /
+// claimed surface) was measured on lvmthin only. C4 is create/oracle-side, not
+// a free gate.
 
 package pve
 
@@ -77,10 +81,24 @@ func diskSlotVolids(cfg *proxmox.VirtualMachineConfig) map[string]string {
 
 // ---- C1 (74): linked-clone disk volid identity --------------------------
 
-// CloneVolidCapture records the three gated facts of item 74 on the nested
-// local-lvm backend. Each boolean is an assertion; Failures() turns the false
-// ones into report errors. StorageContent.Parent is the field the orphan scan's
-// parser never reads (storageorphans.go add()), which is the whole hazard.
+// CloneVolidCapture records the three gated facts of item 74 on a nested
+// linked-clone storage. Measured on local-lvm (lvmthin, 2026-10-23: /content
+// publishes no parent, so fact 2 FAILS there; re-measured 2026-11-29 with the
+// resolver that accepts "<base>@__base__", same result) and on pvh-zfs (zfspool):
+// 2026-11-28 (vault task pveforge-harness-x8-nested-zfs-storage, section "Live
+// phase 1 (attempt 3): PASSED", V6) fact 1 (the clone's slot volid equals its
+// /content Volid) and the parent form (the clone's parent reads
+// "base-698-disk-0@__base__"), but V6 did NOT evaluate facts 3a/3b, the tool
+// having returned at fact 2; 2026-11-29 (vault task
+// pveforge-capture-zfs-clone-parent-form-and-item79-writeback, section "Live
+// evidence (2026-11-29)"; template 698, clone 699, resolver accepting that form):
+// facts 1, 2 and 3a hold
+// (base_claimed_by_template true) and fact 3b is false as expected
+// (base_matches_free_prefix false: the base "pvh-zfs:base-698-disk-0" does not
+// start with "pvh-zfs:vm-698-"); exit 0, no errors. Each boolean is an
+// assertion; Failures() turns the false ones into report errors.
+// StorageContent.Parent is the field the orphan scan's parser never reads
+// (storageorphans.go add()), which is the whole hazard.
 type CloneVolidCapture struct {
 	Storage           string `json:"storage"`
 	TemplateVMID      int    `json:"template_vmid"`
@@ -155,6 +173,35 @@ func imagesDiskRowForSlot(content []*storageContentEntry, vmid int, slotVolid st
 	return nil
 }
 
+// zfsBaseSnap is the ZFS origin snapshot PVE clones a template's base from:
+// clone_image's default, and the only origin for which the ZFS plugin's
+// list_images builds the compound volid "<storage>:<base>/<clone>". The plugin
+// publishes a clone's /content `parent` as "<base>@<origin snapshot>" (the
+// /content LIST path, PVE::API2::Storage::Content index, Content.pm:172-186,
+// passes the plugin's hash through). Measured on nested pvh-zfs, 2026-11-28
+// (vault task pveforge-harness-x8-nested-zfs-storage, section "Live phase 1
+// (attempt 3): PASSED"): "base-698-disk-0@__base__".
+const zfsBaseSnap = "@__base__"
+
+// resolveParentBase resolves a clone row's Parent to the base's /content row.
+// It removes ONE trailing "@__base__" (the measured ZFS form), then REFUSES
+// (returns nil) if nothing is left or the remainder still contains "@": any
+// other origin snapshot, a second "@__base__", or a stray "@" is not a form this
+// tool has evidence for. The remainder is looked up as a volid and then with the
+// storage prefix, so a bare name and a storage-qualified name both resolve. The
+// storage-qualified single suffix ("<storage>:<base>@__base__") also resolves,
+// by construction; no plugin publishes it (not measured).
+func resolveParentBase(content []*storageContentEntry, storage, parent string) *storageContentEntry {
+	p := strings.TrimSuffix(parent, zfsBaseSnap)
+	if p == "" || strings.Contains(p, "@") {
+		return nil
+	}
+	if b := rowByVolid(content, p); b != nil {
+		return b
+	}
+	return rowByVolid(content, storage+":"+p)
+}
+
 // evalCloneVolid is item 74's decision and the mutation target. It gates the
 // DANGEROUS direction (the base image), not the clone's own trivially
 // round-tripping slot.
@@ -178,16 +225,15 @@ func evalCloneVolid(in cloneVolidInputs) *CloneVolidCapture {
 	cap.IdentityHolds = in.cloneSlotVolid == cloneRow.Volid // fact 1 — byte-identical
 
 	if cloneRow.Parent != "" {
-		// Parent may be the bare base volid or carry the storage prefix. Fact 2
-		// is honest only when Parent resolves to an actual /content row — the
-		// whole point of C1 is to discover whether lvmthin's `parent` field
-		// matches a real volid. NO template-VMID fallback (S1): guessing the
-		// template's disk when Parent does not resolve would paper over a
-		// non-match and let a full clone pass fact 2.
-		base := rowByVolid(in.content, cloneRow.Parent)
-		if base == nil {
-			base = rowByVolid(in.content, in.storage+":"+cloneRow.Parent)
-		}
+		// Parent resolves as a volid, a bare base name, or either followed by ONE
+		// "@__base__" (resolveParentBase). The ZFS plugin publishes a linked
+		// clone's parent as "<base>@__base__" (measured on pvh-zfs: "base-698-
+		// disk-0@__base__"); the lvmthin plugin publishes none (measured empty).
+		// Fact 2 is honest only when Parent resolves to an actual /content row.
+		// NO template-VMID fallback (S1): guessing the template's disk when
+		// Parent does not resolve would paper over a non-match and let a full
+		// clone pass fact 2.
+		base := resolveParentBase(in.content, in.storage, cloneRow.Parent)
 		// fact 2 — true ONLY when Parent resolves to a separate /content row.
 		parentResolves := base != nil && base.Volid != cloneRow.Volid
 		if parentResolves {

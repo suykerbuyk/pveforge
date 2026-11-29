@@ -4,6 +4,7 @@ package pve
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -15,6 +16,147 @@ func row(volid, parent string, vmid int, content string) *storageContentEntry {
 	return &storageContentEntry{
 		StorageContent: &proxmox.StorageContent{Volid: volid, Parent: parent, VMID: uint64(vmid)},
 		Content:        content,
+	}
+}
+
+// measuredZFSContent is a /content listing matching the measured name, parent
+// and volid fields of nested pvh-zfs (PVE 9.3, ZFS 2.4.2) for template 698 and
+// its --full 0 clone 699, 2026-11-28: X8 live phase 1, attempt 3 (vault task
+// pveforge-harness-x8-nested-zfs-storage, section "Live phase 1 (attempt 3):
+// PASSED", V6). The clone's parent is
+// "base-698-disk-0@__base__" and the base row's parent is JSON null. The other
+// fields (content, format, size, vmid) match the raw `pvesh get .../content`
+// output captured 2026-11-29 for a linked clone of the same template (VMID 697
+// there): vault task pveforge-capture-zfs-clone-parent-form-and-item79-writeback,
+// section "Live evidence (2026-11-29)". V6 itself printed them elided.
+const measuredZFSContent = `[{"content":"images","format":"raw","name":"base-698-disk-0","parent":null,"size":1073741824,"vmid":698,"volid":"pvh-zfs:base-698-disk-0"},` +
+	`{"content":"images","format":"raw","name":"vm-699-disk-0","parent":"base-698-disk-0@__base__","size":1073741824,"vmid":699,"volid":"pvh-zfs:base-698-disk-0/vm-699-disk-0"}]`
+
+const (
+	zfsBaseVolid  = "pvh-zfs:base-698-disk-0"
+	zfsCloneVolid = "pvh-zfs:base-698-disk-0/vm-699-disk-0"
+)
+
+func zfsInputs(content []*storageContentEntry) cloneVolidInputs {
+	return cloneVolidInputs{
+		storage:        "pvh-zfs",
+		templateVMID:   698,
+		cloneVMID:      699,
+		cloneSlot:      "scsi0",
+		cloneSlotVolid: zfsCloneVolid,
+		content:        content,
+		templateClaim:  map[string]bool{zfsBaseVolid: true},
+	}
+}
+
+// The measured rows, decoded through the REAL type (so the JSON null and the
+// "@__base__" suffix take the production path), decide as a linked clone.
+func TestEvalCloneVolid_MeasuredZFSContentRows(t *testing.T) {
+	var content []*storageContentEntry
+	if err := json.Unmarshal([]byte(measuredZFSContent), &content); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(content) != 2 || content[0].Parent != "" || content[1].Parent != "base-698-disk-0@__base__" {
+		t.Fatalf("the measured rows did not decode as measured: base parent %q, clone parent %q", content[0].Parent, content[1].Parent)
+	}
+	cap := evalCloneVolid(zfsInputs(content))
+	if cap.CloneParent != "base-698-disk-0@__base__" {
+		t.Errorf("CloneParent = %q", cap.CloneParent)
+	}
+	if !cap.IdentityHolds {
+		t.Errorf("IdentityHolds must hold: slot %q vs content %q", cap.CloneSlotVolid, cap.CloneContentVolid)
+	}
+	if !cap.ParentLinked {
+		t.Fatalf("ParentLinked must hold for the measured ZFS form: %+v", cap)
+	}
+	// Anti-vacuity: the RESOLVED row is the base, not just "something".
+	if cap.BaseContentVolid != zfsBaseVolid {
+		t.Errorf("BaseContentVolid = %q, want %q", cap.BaseContentVolid, zfsBaseVolid)
+	}
+	if !cap.BaseClaimedByTemplate {
+		t.Error("BaseClaimedByTemplate must hold (the template's claimed set names the base)")
+	}
+	if cap.BaseMatchesFreePrefix {
+		t.Errorf("the base %q must NOT match the free prefix %q", cap.BaseContentVolid, freePrefix("pvh-zfs", 698))
+	}
+	if f := cap.Failures(); len(f) != 0 {
+		t.Errorf("want no failures, got %v", f)
+	}
+}
+
+// Every Parent form, with the same two rows and only the clone's Parent varied.
+// PASS rows must resolve to the base row itself; FAIL rows must leave ParentLinked
+// false (asserted on ParentLinked, never only on a non-empty Failures()).
+func TestEvalCloneVolid_ParentForms(t *testing.T) {
+	for _, tc := range []struct {
+		name, parent string
+		extra        []*storageContentEntry // rows added to the listing
+		noBase       bool                   // drop the base row
+		want         bool
+	}{
+		// PASS: the measured form, the two the old resolver accepted, and the
+		// storage-qualified single suffix (resolves by construction; no plugin
+		// publishes it, so it is not measured).
+		{name: "measured: <base>@__base__", parent: "base-698-disk-0@__base__", want: true},
+		{name: "storage-qualified volid", parent: "pvh-zfs:base-698-disk-0", want: true},
+		{name: "bare base name", parent: "base-698-disk-0", want: true},
+		{name: "storage-qualified single suffix", parent: "pvh-zfs:base-698-disk-0@__base__", want: true},
+		// FAIL: no parent, nothing left after the strip, or the suffix on a base
+		// that is not in the listing.
+		{name: "empty parent (a full clone)", parent: "", want: false},
+		{name: "the marker alone", parent: "@__base__", extra: []*storageContentEntry{row("", "", 0, "images")}, want: false}, // kills M5: an empty-volid row is present
+		{name: "suffix form, base row absent", parent: "base-698-disk-0@__base__", noBase: true, want: false},                 // kills M4
+		{name: "suffix form, parent names no row", parent: "base-999-disk-0@__base__", want: false},                           // kills M4
+		{name: "storage-qualified suffix form, base row absent", parent: "pvh-zfs:base-698-disk-0@__base__", noBase: true, want: false},
+		// FAIL: strict: any other suffix, a doubled suffix, a stray @.
+		{name: "another origin snapshot", parent: "base-698-disk-0@snap1", want: false},
+		{name: "suffix with a tail", parent: "base-698-disk-0@__base__x", want: false},
+		{name: "double @ before the marker", parent: "base-698-disk-0@@__base__", want: false},
+		// The listing carries a row whose volid IS the once-stripped parent, so a
+		// resolver that kept stripping, or that did not refuse the leftover "@",
+		// would resolve it (no real volid contains "@"; the row makes the refusal
+		// load-bearing, not equivalent).
+		{name: "doubled marker", parent: "base-698-disk-0@__base__@__base__", extra: []*storageContentEntry{row("base-698-disk-0@__base__", "", 698, "images")}, want: false},
+		{name: "storage-qualified doubled marker", parent: "pvh-zfs:base-698-disk-0@__base__@__base__", extra: []*storageContentEntry{row("pvh-zfs:base-698-disk-0@__base__", "", 698, "images")}, want: false},
+		{name: "another origin snapshot, row with that volid present", parent: "base-698-disk-0@snap1", extra: []*storageContentEntry{row("base-698-disk-0@snap1", "", 698, "images")}, want: false},
+		{name: "bare @", parent: "base-698-disk-0@", want: false},
+		// FAIL: a parent qualified with ANOTHER storage must not alias to the local
+		// base row (pvh-zfs:base-698-disk-0 is in the listing). A resolver that
+		// stripped any storage prefix before the lookup would link it.
+		{name: "foreign-qualified suffix form", parent: "other-store:base-698-disk-0@__base__", want: false},
+		{name: "foreign-qualified volid", parent: "other-store:base-698-disk-0", want: false},
+		// FAIL: the parent resolves to the clone's own row (kills M6).
+		{name: "self-link", parent: "base-698-disk-0/vm-699-disk-0@__base__", want: false},
+		{name: "self-link, storage-qualified", parent: zfsCloneVolid, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := []*storageContentEntry{
+				row(zfsCloneVolid, tc.parent, 699, "images"),
+			}
+			if !tc.noBase {
+				rows = append(rows, row(zfsBaseVolid, "", 698, "images"))
+			}
+			rows = append(rows, tc.extra...)
+			cap := evalCloneVolid(zfsInputs(rows))
+			if cap.ParentLinked != tc.want {
+				t.Fatalf("ParentLinked = %v, want %v for Parent %q (%+v)", cap.ParentLinked, tc.want, tc.parent, cap)
+			}
+			if tc.want {
+				if cap.BaseContentVolid != zfsBaseVolid {
+					t.Errorf("resolved %q, want the base row %q", cap.BaseContentVolid, zfsBaseVolid)
+				}
+				if f := cap.Failures(); len(f) != 0 {
+					t.Errorf("want no failures, got %v", f)
+				}
+			} else {
+				if cap.BaseContentVolid != "" {
+					t.Errorf("a non-resolving parent must not name a base: %q", cap.BaseContentVolid)
+				}
+				if len(cap.Failures()) == 0 {
+					t.Error("want a failure for a parent that does not resolve")
+				}
+			}
+		})
 	}
 }
 

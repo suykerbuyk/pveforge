@@ -203,9 +203,9 @@ func run() int {
 	expectUser := flag.String("expect-user", "", "item-70b: the user field -user-upid must carry")
 	exitstatusUPID := flag.String("exitstatus-upid", "", "item-69: a UPID; reads PVE's own task status and asserts exitstatus ^WARNINGS: n$ (empty=skip)")
 	// Batch C probes (each optional; 0/empty = skip). The tool MUTATES for these.
-	c1CloneStorage := flag.String("c1-clone-storage", "", "item-74: the nested storage the clone/template live on (e.g. local-lvm)")
+	c1CloneStorage := flag.String("c1-clone-storage", "", "item-74: the nested storage the clone/template live on (on local-lvm /content publishes no parent, so fact 2 fails; on pvh-zfs the parent reads <base>@__base__)")
 	c1TemplateVMID := flag.Int("c1-template-vmid", 0, "item-74: an existing TEMPLATE VMID to linked-clone (operator precondition — OQ-5)")
-	c1CloneVMID := flag.Int("c1-clone-vmid", 0, "item-74: the VMID for the linked clone (690–699); created+destroyed by this tool (0=skip)")
+	c1CloneVMID := flag.Int("c1-clone-vmid", 0, "item-74: the VMID for the linked clone; created+destroyed by this tool (0=skip). The operator must give one in 693-699 and never a harness VM (690-692): this tool does NOT validate that, and acts on any VMID it is given (the refusal is deferred to the band-parity task)")
 	c2Storage := flag.String("c2-storage", "", "item-75: the nested storage the guest's disk lives on")
 	c2VMID := flag.Int("c2-vmid", 0, "item-75: an existing guest VMID to start+snapshot (vmstate); its snapshot is deleted after (0=skip)")
 	c2Snap := flag.String("c2-snap", "", "item-75: the snapshot name to create (required with -c2-vmid)")
@@ -444,7 +444,7 @@ func run() int {
 	// assertion appends to report.Errors (the A-MUT branch), and the tool exits
 	// nonzero below. Each live orchestrator cleans up the guests it creates.
 
-	// item 74: linked-clone disk volid identity on nested local-lvm.
+	// item 74: linked-clone disk volid identity on a nested storage (local-lvm, pvh-zfs).
 	if *c1CloneVMID != 0 {
 		if *c1TemplateVMID == 0 || *c1CloneStorage == "" {
 			report.Errors = append(report.Errors, "item-74: -c1-template-vmid and -c1-clone-storage are required with -c1-clone-vmid")

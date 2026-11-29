@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// Source pins for the operator flow of `acl enable-vm-destroy` (plan
-// .build/chair/enable-flow-plan.md, T7/T11/F4): the verb's verdict is doctor's
+// Source pins for the operator flow of `acl enable-vm-destroy` (vault task
+// pveforge-enable-vm-destroy-one-step-operator-flow, T7/T11/F4): the verb's verdict is doctor's
 // code path, never a second computation (ruling G5, the same shape as M14e for
 // vm destroy's status read), and everything the verb prints goes through one
 // renderer. Non-vacuity as in enablegrant_guard_test.go: the walk parsed a

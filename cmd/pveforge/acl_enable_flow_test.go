@@ -28,8 +28,7 @@ import (
 )
 
 // The operator flow of `acl enable-vm-destroy`: plan, confirm, write, verdict
-// (task pveforge-enable-vm-destroy-one-step-operator-flow, plan
-// .build/chair/enable-flow-plan.md). Every "writes nothing" assertion has a
+// (vault task pveforge-enable-vm-destroy-one-step-operator-flow). Every "writes nothing" assertion has a
 // twin on the identical fixture that DOES write, and every fixture here has a
 // REST side that is coupled to what root wrote, so a verdict taken before the
 // write cannot pass (instruments-that-lie-green #7, #13, #15).

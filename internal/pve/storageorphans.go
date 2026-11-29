@@ -259,8 +259,8 @@ func (c *Client) configVolids(ctx context.Context, vmid int, snapshot, path stri
 // token cannot read is a HARD refusal, not a silent omission; this
 // token-enumeration hazard remains only on the advisory OrphanVolumes path.
 //
-// Linked-clone volid identity — live on nested lvmthin (pvh 2026-10-23,
-// Batch C item 74); UNVERIFIED on ZFS (deferred item 79). Live-verified facts:
+// Linked-clone volid identity — measured on nested lvmthin (pvh 2026-10-23,
+// Batch C item 74). Facts measured there:
 // (a) a `qm clone --full 0` disk is a plain local-lvm:vm-<clone>-disk-0 whose
 // qm-config volid is BYTE-IDENTICAL to the Volid /content reports (so a clone's
 // OWN disk is self-claimed by its own config); (b) /content exposes NO
@@ -271,9 +271,22 @@ func (c *Client) configVolids(ctx context.Context, vmid int, snapshot, path stri
 // reproduce on lvmthin — rests on (c) alone. (That the base is also in the
 // template's own config is true BY CONSTRUCTION, not a fact C1 measured: the
 // capture bailed at fact (b)'s empty parent and never evaluated base-claimed-by-
-// template.) On other backends (the operator's production ZFS) this is still
-// unverified — see vault task pveforge-storage-orphan-scan's "Unverified
-// assumptions" section before trusting destroy-time reconciliation there.
+// template.)
+//
+// Measured on nested ZFS (pvh-zfs, PVE 9.3, 2026-11-28; item 79; X8 live phase 1,
+// attempt 3: vault task pveforge-harness-x8-nested-zfs-storage, section "Live
+// phase 1 (attempt 3): PASSED", V6): a `--full 0` clone's own disk volid
+// is the COMPOUND "<storage>:base-<tpl>-disk-N/vm-<clone>-disk-M", byte-
+// identical in the qm config and in /content (the /content list,
+// PVE::API2::Storage::Content index, Content.pm:172-186), so the clone's own
+// disk is self-claimed by its own config there too. Unlike lvmthin, /content
+// DOES publish the parent on ZFS, as "base-<tpl>-disk-N@__base__"; the base is
+// the separate row "<storage>:base-<tpl>-disk-N" (parent null) and `zfs get
+// origin` of the clone reads "<pool>/base-<tpl>-disk-N@__base__". With the clone
+// present `storage orphans` listed no orphan; after `vm destroy` of the clone
+// the base and its @__base__ remained. Not measured: a linked-clone disk left
+// behind after its VM's config is gone; see task
+// pveforge-free-orphans-leaked-zfs-linked-clone-gap.
 func (c *Client) ClaimedVolumes(ctx context.Context, node string, vmid int) (map[string]bool, error) {
 	if node == "" {
 		return nil, fmt.Errorf("claimed volumes for vmid %d: node is required", vmid)
@@ -514,12 +527,13 @@ func narrowToVMIDPrefix(orphans []*proxmox.StorageContent, storage string, vmid 
 // attempted in this function — it needs RoutedClient to route across
 // nodes, which is a routing change, not a few lines here.
 //
-// Linked-clone caveat — live on nested lvmthin (pvh 2026-10-23, Batch C
-// item 74); UNVERIFIED on ZFS (item 79). Inherits ClaimedVolumes' result
-// unchanged: on lvmthin the clone's own disk is self-claimed and the base
-// (base-<tpl>-disk-N) is outside the vm-<vmid>- selector, and /content
-// exposes no parent link. See that function's own doc comment and vault
-// task pveforge-storage-orphan-scan's "Unverified assumptions" section.
+// Linked-clone caveat — measured on nested lvmthin (pvh 2026-10-23, Batch C
+// item 74) and on nested ZFS (pvh-zfs, 2026-11-28, item 79). Inherits
+// ClaimedVolumes' result unchanged: on both the clone's own disk is self-
+// claimed and the base (base-<tpl>-disk-N) is outside the vm-<vmid>- selector;
+// /content exposes no parent link on lvmthin and "<base>@__base__" on ZFS. See
+// that function's own doc comment and vault task pveforge-storage-orphan-scan's
+// "Unverified assumptions" section.
 //
 // Advisory, not an exact set: the claimed set comes from the token VM list
 // (GetVMs), so a vm-<vmid>-* volume whose VM is missing from that list — an
@@ -575,8 +589,9 @@ func (c *Client) OrphanVolumes(ctx context.Context, node, storage string) ([]*pr
 // PVE gates the whole vm_config on VM.Audit, so there is no non-error
 // disk-redacted config); (b) a COMPLETE, non-stale injected list — the pmxcfs
 // quorum-short / not-yet-replicated residual is the CALLER's gate (Unit 3), not
-// closed here; (c) the ZFS linked-clone identity caveat (item 79; see
-// OrphanVolumesForVMID) still unverified. It is NOT "C3 closed" unconditionally.
+// closed here; (c) the linked-clone identity, measured on lvmthin and on ZFS
+// (item 79; see ClaimedVolumes); a linked-clone disk left behind after its VM's
+// config is gone was not measured. It is NOT "C3 closed" unconditionally.
 //
 // completeVMIDs: a nil slice is REFUSED (it is a dropped NodeVMIDs error); a
 // non-nil EMPTY slice is accepted and means a genuinely zero-QEMU node — NO VM
@@ -632,18 +647,27 @@ func (c *Client) OrphanVolumesWithVMList(ctx context.Context, node, storage stri
 // See vault task pveforge-storage-orphan-scan's "Unverified
 // assumptions" section.
 //
-// Linked-clone caveat — live on nested lvmthin (pvh 2026-10-23, Batch C
-// item 74); UNVERIFIED on ZFS (the operator's production backend — item
-// 79). On lvmthin a `--full 0` clone's own disk volid is byte-identical to
+// Linked-clone caveat — measured on nested lvmthin (pvh 2026-10-23, Batch C
+// item 74) and on nested ZFS (item 79; see below). On lvmthin a `--full 0`
+// clone's own disk volid is byte-identical to
 // its /content Volid, and the template base is local-lvm:base-<tpl>-disk-N —
 // OUTSIDE this function's "<storage>:vm-<vmid>-" prefix — so the base is
 // never selected for deletion here and the base-reads-unclaimed/freed hazard
 // does NOT reproduce on lvmthin. /content exposes no linked-clone parent, so
 // the clone→base link is invisible to /content (an LVM-level check would be
 // needed if a future free ever had to reason about it — not required for
-// today's prefix-based free). On ZFS this is still unverified: do not trust
-// destroy-time reconciliation for linked clones there until item 79 checks
-// it on a real ZFS host.
+// today's prefix-based free).
+//
+// On nested ZFS (pvh-zfs, 2026-11-28, item 79; vault task
+// pveforge-harness-x8-nested-zfs-storage, section "Live phase 1 (attempt 3):
+// PASSED", V6) the clone's own disk
+// volid is the compound "<storage>:base-<tpl>-disk-N/vm-<clone>-disk-M", so it
+// does not start with this function's "<storage>:vm-<vmid>-" prefix, and the
+// base "<storage>:base-<tpl>-disk-N" does not either. Measured: after `vm
+// destroy` of a linked clone, free-orphans for its VMID selected nothing ("no
+// orphan volumes matching vm-699-*") and the base and its @__base__ remained.
+// Not measured: a linked-clone disk left behind after its VM's config is gone;
+// see task pveforge-free-orphans-leaked-zfs-linked-clone-gap.
 //
 // This is the ADVISORY, token-sourced variant and keeps the short-list hazard
 // above; the destructive free (pveforge-storage-volume-tracking's
@@ -662,8 +686,9 @@ func (c *Client) OrphanVolumesForVMID(ctx context.Context, node, storage string,
 // "<storage>:vm-<vmid>-" naming convention — the entrypoint Unit 3's destructive
 // VolumeFreeOrphans calls. The completeVMIDs contract (nil refused, non-nil
 // empty = zero-QEMU node), the CONDITIONAL closure (per-VM fail-closed + a
-// complete non-stale list which is the caller's quorum gate), and the ZFS
-// linked-clone caveat (item 79) are all as documented on OrphanVolumesWithVMList
+// complete non-stale list which is the caller's quorum gate), and the linked-
+// clone identity (measured on lvmthin and on ZFS, item 79) are all as documented
+// on OrphanVolumesWithVMList
 // and OrphanVolumesForVMID above. Unlike the token variant, this one wraps the
 // base error with its own vmid context.
 func (c *Client) OrphanVolumesForVMIDWithVMList(ctx context.Context, node, storage string, vmid int, completeVMIDs []int) ([]*proxmox.StorageContent, error) {
