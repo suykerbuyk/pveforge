@@ -1000,7 +1000,7 @@ func TestRelease_Refusals(t *testing.T) {
 		repo := newRepo(t, "")
 		gm := filepath.Join(repo, "go.mod")
 		b, _ := os.ReadFile(gm)
-		_ = os.WriteFile(gm, []byte(strings.Replace(string(b), "\ngo 1.27.4\n", "\ngo 1.27.4\n\ntoolchain go1.27.3\n", 1)), 0o644)
+		_ = os.WriteFile(gm, []byte(strings.Replace(string(b), "\ngo 1.27.5\n", "\ngo 1.27.5\n\ntoolchain go1.27.4\n", 1)), 0o644)
 		mustRun(t, repo, relGitEnv(), "git", "add", "-A")
 		mustRun(t, repo, relGitEnv(), "git", "commit", "-q", "-m", "toolchain")
 		mustRun(t, repo, relGitEnv(), "git", "tag", "-a", "v0.1.0", "-m", "t")

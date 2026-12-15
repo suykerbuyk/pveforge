@@ -1032,7 +1032,7 @@ exercised is 9.2.11.
   roster keys) and `pveforge schema diff`, which classifies a change as breaking
   or additive. Source builds from a pinned commit remain possible; every library
   package is `internal/`, so only the binary is consumable.
-- **Toolchain and build:** Go 1.27.4; a single Go binary, needing no other
+- **Toolchain and build:** Go 1.27.5; a single Go binary, needing no other
   tool installed beside it. The Makefile is the interface: `make build`, `make
   test` (race detector and coverage), `make check` (lint, then test: what CI
   runs), `make lint` (module hygiene, gofmt, go vet), `make modcheck`
@@ -1137,7 +1137,7 @@ is the detailed account; this section is the map.
 
 ### 7.1 Module and dependencies
 
-Module `github.com/suykerbuyk/pveforge`, Go 1.27.4. Direct dependencies:
+Module `github.com/suykerbuyk/pveforge`, Go 1.27.5. Direct dependencies:
 `github.com/suykerbuyk/go-proxmox` (the fork, §0.1 finding 3), `filippo.io/age`
 (secrets), `github.com/gofrs/flock` (locks and roster writes),
 `github.com/pelletier/go-toml/v2` (the roster), `github.com/spf13/cobra` and
