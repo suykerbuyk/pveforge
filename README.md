@@ -70,6 +70,7 @@ libc's (no `nsswitch` mDNS/NIS modules).
 | `node get`, `storage get`, `network get` | Read a node, storage backend, or network interface |
 | `doctor <target> [--vmid N]` | Report which privileges `vm destroy` needs and which the token holds (token over REST, GET only; exit 4 unless every row is held) |
 | `network set`, `network bridge create` / `destroy` | Change node-level network interfaces |
+| `network dhcp ensure <target> <iface> [--dry-run] [--yes] [--revert-after DUR] [--allow-ring-on-dhcp] [--fqdn NAME]` | Bring a node's interface to DHCP, sending its hostname, and prove it by reading the node back (as root over SSH): backs up the interfaces and hosts files, arms a dead-man revert, installs a hook that keeps the node's own-name `/etc/hosts` line on its lease, and reports success (exit 0) only after a read-back made after the commit passes. See [Converting a node to DHCP](#converting-a-nodes-interface-to-dhcp) |
 | `storage orphans` | Diff claimed against actual storage volumes |
 | `storage create` | Create a cluster-wide storage definition, idempotently; refuses a differing one |
 | `discover …` | Describe PVE's own object schemas, or a pveforge device type |
@@ -372,6 +373,83 @@ read or written as root.
   but GET or HEAD on `/access` or below it, before the request is sent; that
   includes `pveforge api post|put|delete /access/...`.
 
+## Converting a node's interface to DHCP
+
+The PVE installer writes the lease it was given into `/etc/network/interfaces`
+as a static address, so the lease is never renewed and `/etc/hosts` pins the
+name to an address the DHCP server may hand to someone else.
+`pveforge network dhcp ensure` converts one interface to `inet dhcp`, keeps the
+node's hostname being sent, and keeps PVE's own requirement (the node's name
+resolving to a non-loopback address) true when the lease changes:
+
+```
+pveforge network dhcp ensure qa-pve-01 vmbr0 --dry-run
+pveforge network dhcp ensure qa-pve-01 vmbr0 --yes
+```
+
+It runs as root over SSH, with the target's pinned host key. `--dry-run` reads
+and judges everything, prints the plan and writes nothing. The interface is an
+argument, never a default, and **one interface per node** is managed: while one
+is managed and not reverted, converting another is refused (exit 4) naming the
+first. A target must run ISC dhclient with an active `send host-name`; the verb
+installs no package and edits no `dhclient.conf`. It refuses a VLAN-aware
+bridge, an address on a bond or VLAN sub-interface, IPv6, up/down lines, and a
+stanza with more than one address.
+
+What a run does, in order: it first reserves the node-wide state
+`applying:<run>:<iface>` in `/var/lib/pveforge-dhcp/` as one check-and-set under
+the node lock (if another run holds it, this one is refused with exit 4 and has
+written nothing); it backs up `/etc/network/interfaces` and
+`/etc/hosts` into `/root/pveforge-dhcp/<run>/`; arms a **dead-man revert** that
+restores both files and removes the hook by itself `--revert-after` after
+(default 5m, never less than the post-apply budget of 4m5s); installs the hook
+`/etc/dhcp/dhclient-exit-hooks.d/pveforge-hosts`; rewrites the stanza; reloads
+with a detached `ifreload -a`; then reads the node back and requires, together:
+the stanza is `inet dhcp` and nothing else in the file changed; the real
+`dhclient` runs with exactly ifupdown2's argv; an unexpired lease (by the node's
+own clock) carries the interface's address; the client sends the hostname; the
+node's name resolves, by `getent`, to that address; the hook is the one this run
+rendered and the state names it live; the PVE services, API and web port are
+healthy; corosync's file is unchanged. A second read must agree (address, lease
+and hosts line), the commit is made under a node-side lock so that the revert
+and the commit cannot both happen, the revert is proven fenced, and a last
+read-back on a fresh connection must pass. Only then does it exit 0.
+
+The node's name is the node's own (`hostname -f`), never the lease's
+`domain-name`. The hook rewrites the own-name line of `/etc/hosts` only while
+the state file names its own run and interface as `applying` or `committed`, so
+a revert (which sets `reverting` first) silences every pveforge hook.
+
+A cluster member whose corosync ring address sits on the interface is refused
+unless `--allow-ring-on-dhcp` is given, and **a warning is printed on every run
+where a ring sits on a DHCP interface, a no-op included**: if the lease
+changes, the ring no longer reaches the node. pveforge never edits corosync.
+
+Exit status. 0: the node already was, or now is, converted, and a read-back made
+after the commit proves it. 4: refused before anything was written, including
+a revert still pending, another managed interface, a ring on the interface and a
+`--revert-after` below the minimum. 3: a change was sent and its outcome was not
+observed (a write timed out, or the node could not be read back; re-running
+resolves it). 1: anything else, including a node that was changed and does not
+read back as converted: `outcome` says `reverted` (the revert ran) or
+`converted_unverified`. After a commit there is **no automatic rollback**: the
+output carries `rollback=none` and the exact recovery lines
+(`/root/pveforge-dhcp/<run>/revert.sh --force` on the node).
+
+Limitations, stated rather than hidden:
+
+- A **changed lease** is not proven: only that the address the node holds now is
+  the lease's. What the client and the hook do when the server later hands out a
+  different address, and what a cluster does then, are not exercised anywhere.
+- DNS registration is the DHCP server's. The `dns` key reports what the
+  operator's resolver says and gates nothing.
+- A **reboot during a revert** leaves it half-finished: the timer does not
+  survive a reboot and nothing resumes it. The next run reports the stale state
+  (`leftovers`); it never silently continues.
+- Reconnecting by the FQDN after the address changes is best effort (DNS may be
+  stale); the old address and the node's MAC are the dependable ways to find it.
+- Survival of a reboot is not claimed.
+
 ## Idempotence and locking
 
 `vm set` and the `network` commands read the object first and write only what
@@ -587,6 +665,7 @@ Commands that can exit 3:
 - `network bridge create`
 - `network bridge destroy`
 - `network set`
+- `network dhcp ensure`
 - `storage create`
 - `storage set-content`
 - `storage free-orphans`
@@ -626,6 +705,7 @@ Commands that can exit 4:
 - `network bridge create`
 - `network bridge destroy`
 - `network set`
+- `network dhcp ensure`
 - `storage create`
 - `storage set-content`
 - `storage alloc`
@@ -665,6 +745,12 @@ signal kills the process immediately. The kernel releases any lock it held.
 These rest on PVE's documentation or source, not yet on observation. Each is
 owed to the nested PVE test harness:
 
+- `network dhcp ensure`: the whole verb. Its scripts are run with the real
+  `/bin/sh` and `flock` in tests, and its flow against an in-process SSH fake,
+  but never against a PVE node: the real `ifreload` and `dhclient` events of a
+  static-to-DHCP reload and of the revert, the session dropping when the
+  address changes, and the apply strategy (a detached `ifreload -a`, against
+  `systemctl reload networking`) are owed a live run.
 - A failed first bootstrap's removal of its own key from root's
   `authorized_keys`: that pmxcfs allows creating `authorized_keys.tmp.*`
   beside `/etc/pve/priv/authorized_keys` and renaming it onto it; that the

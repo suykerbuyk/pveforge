@@ -148,7 +148,7 @@ func marked(fset *token.FileSet, fd *ast.FuncDecl, arg string) bool {
 	return false
 }
 
-const sshCensusCount = 39 // every classified site in testdata/ssh_census.golden
+const sshCensusCount = 41 // every classified site in testdata/ssh_census.golden
 
 func itoa(n int) string { return fmtInt(n) }
 

@@ -296,7 +296,7 @@ func TestRunRootSuccess_Schema(t *testing.T) {
 		"harness/vm/snapshot/list", "harness/vm/snapshot/rollback",
 		"harness/vm/stop",
 		"help",
-		"network", "network/bridge", "network/bridge/create", "network/bridge/destroy", "network/get", "network/set",
+		"network", "network/bridge", "network/bridge/create", "network/bridge/destroy", "network/dhcp", "network/dhcp/ensure", "network/get", "network/set",
 		"node", "node/get",
 		"roster", "roster/import-token", "roster/init", "roster/pin-tls", "roster/rekey", "roster/validate",
 		"schema", "schema/diff",

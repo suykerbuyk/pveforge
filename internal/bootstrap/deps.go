@@ -103,6 +103,12 @@ func (s *realSSHSession) Run(ctx context.Context, cmd string) (RunResult, error)
 
 func (s *realSSHSession) Close() error { return s.c.Close() }
 
+// WriteFile is the session's atomic file write (sshexec.Client.WriteFile); it
+// marks the write itself.
+func (s *realSSHSession) WriteFile(ctx context.Context, path string, content []byte, mode string) error {
+	return s.c.WriteFile(ctx, path, content, mode)
+}
+
 // NewAPIValidator returns the production APIValidator, backed by
 // internal/pve.
 func NewAPIValidator() APIValidator { return realAPIValidator{} }

@@ -238,6 +238,7 @@ var lockingCommands = []string{
 	"pveforge harness vm stop",
 	"pveforge network bridge create",
 	"pveforge network bridge destroy",
+	"pveforge network dhcp ensure",
 	"pveforge network get",
 	"pveforge network set",
 	"pveforge node get",

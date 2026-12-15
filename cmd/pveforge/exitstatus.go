@@ -124,6 +124,8 @@ var verbExits = map[string]verbExit{
 	"network bridge create":  networkExit,
 	"network bridge destroy": networkExit,
 	"network set":            networkExit,
+	"network dhcp ensure": {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first root-SSH write (the backup directory)", Refusals: []string{"the plan pass: shape, client, hook, state, ring, budget and pending-revert refusals", "declined or no terminal"},
+		Waits: []string{"a root-SSH write that timed out", "a reload whose read-back could not be obtained", "a commit or final read-back that could not be completed"}},
 
 	"storage create":      {Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the create POST", Refusals: []string{"a differing definition", "shared-storage and quorum refusals"}, Waits: []string{"the create task wait"}},
 	"storage set-content": {Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the PUT", Refusals: []string{"refusals before the PUT"}, Waits: []string{"the update task wait"}},

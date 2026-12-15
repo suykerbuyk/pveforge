@@ -57,13 +57,14 @@ var rootWriterSites = []struct {
 	{"cmd/pveforge/access.go", tgtCheckJoin, 1},
 	{"cmd/pveforge/access.go", tgtUserEnsure, 1},
 	{"cmd/pveforge/access.go", tgtGroupEnsure, 1},
-	{"internal/bootstrap/access.go", tgtPveum, 10},     // nine reads (guests, node qemu list, node self-identity, node quorum, cluster online nodes, users, groups, ACLs, roles) and pveumWrite
-	{"internal/bootstrap/access.go", tgtRootRun, 1},    // pveum's own call
-	{"internal/bootstrap/inventory.go", tgtRootRun, 1}, // getent, which reads its own exit 2
-	{"internal/bootstrap/keys.go", tgtRootRun, 1},      // access keys' one read of authorized_keys (cat; it writes nothing)
-	{"internal/bootstrap/access.go", tgtPveumWrite, 5}, // the five writers
-	{"cmd/pveforge/vm.go", tgtClusterGst, 2},           // the check and the visibility wait
-	{"cmd/pveforge/storage.go", tgtClusterGst, 1},      // the cluster-wide shared-storage free's root enumeration
+	{"internal/bootstrap/access.go", tgtPveum, 10},       // nine reads (guests, node qemu list, node self-identity, node quorum, cluster online nodes, users, groups, ACLs, roles) and pveumWrite
+	{"internal/bootstrap/access.go", tgtRootRun, 1},      // pveum's own call
+	{"internal/bootstrap/inventory.go", tgtRootRun, 1},   // getent, which reads its own exit 2
+	{"internal/bootstrap/access_node.go", tgtRootRun, 2}, // network dhcp ensure's root channel: NodeRead (never marks a write) and NodeWrite (configWrite)
+	{"internal/bootstrap/keys.go", tgtRootRun, 1},        // access keys' one read of authorized_keys (cat; it writes nothing)
+	{"internal/bootstrap/access.go", tgtPveumWrite, 5},   // the five writers
+	{"cmd/pveforge/vm.go", tgtClusterGst, 2},             // the check and the visibility wait
+	{"cmd/pveforge/storage.go", tgtClusterGst, 1},        // the cluster-wide shared-storage free's root enumeration
 	{"internal/bootstrap/access.go", tgtACLModify, 1},
 	// acl enable-vm-destroy (vmdestroygrant.go): two root reads (the role list,
 	// a user's or token's whole permission tree) and ONE write, enableWrite,
@@ -124,7 +125,7 @@ func TestRootSession_OnlyAtItsSites(t *testing.T) {
 	tgt := sourceguard.Target{AnyQualifier: true, Name: "root"}
 	// access.go: Connect, and rootRun, the one command runner (B5), which
 	// the role list and the inventory's getent now go through too.
-	sites := map[string]int{"internal/bootstrap/access.go": 2}
+	sites := map[string]int{"internal/bootstrap/access.go": 2, "internal/bootstrap/access_node.go": 1} // access_node.go: NodeWriteFile takes the session to write a file
 	scope := sourceguard.Scope{Root: "../.."}
 	for f := range sites {
 		scope.AllowFiles = append(scope.AllowFiles, f)

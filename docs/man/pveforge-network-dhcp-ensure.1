@@ -1,0 +1,120 @@
+.nh
+.TH "PVEFORGE" "1" "Sep 2026" "pveforge" "pveforge manual"
+
+.SH NAME
+pveforge-network-dhcp-ensure - Bring a node's interface to DHCP, sending its hostname, and prove it
+
+
+.SH SYNOPSIS
+\fBpveforge network dhcp ensure <target-id> <iface> [--dry-run] [--yes] [--revert-after DUR] [--allow-ring-on-dhcp] [--fqdn NAME] [flags]\fP
+
+
+.SH DESCRIPTION
+Bring one interface of a PVE node (as root over SSH) to DHCP, with the
+node's hostname sent, and read the node back to prove it. Idempotent: a node
+that already reads back as converted is left alone and nothing is written.
+
+.PP
+The interface is a required argument, with no default. One interface per node
+is managed: converting another while one is managed and not reverted is
+refused. Supported: an 'iface <iface> inet static|dhcp' stanza with one IPv4
+address and at most bridge-ports, bridge-stp, bridge-fd and mtu; anything else
+(a VLAN-aware bridge, a bond or VLAN sub-interface, IPv6, up/down lines) is
+refused. The node must run ISC dhclient with an active 'send host-name'; the
+verb installs no package and edits no dhclient.conf.
+
+.PP
+What it does: first reserves the node-wide state under the node lock (a run that
+got there first makes this one a refusal, exit 4, nothing
+written), then backs up /etc/network/interfaces and /etc/hosts under
+/root/pveforge-dhcp/<run>/, arms a dead-man revert (--revert-after, default
+5m0s, at least 4m5s), installs a pveforge-owned dhclient exit hook that
+keeps the node's own-name /etc/hosts line on its lease address, rewrites the
+stanza, reloads with a detached ifreload -a, then reads the node back (e1-e8:
+the stanza, the real dhclient with exactly ifupdown2's argv, an unexpired lease
+for the interface's address, the hostname sent, the name resolving to that
+address, the hook, PVE healthy, corosync unchanged), reads it again (stability),
+commits under a node-side lock so the revert and the commit cannot both
+happen, proves the revert is fenced, and reads the node back once more.
+Success is reported only after that last read passes. The FQDN is the node's
+own (hostname -f), never the lease's domain-name.
+
+.PP
+A cluster member whose corosync ring address sits on the interface is refused
+unless --allow-ring-on-dhcp is given, and is warned about on every run, a
+no-op included: a lease that changes breaks the ring. pveforge never edits
+corosync.
+
+.PP
+--dry-run reads and judges everything and prints the plan: it writes nothing,
+and a refusal it finds is exit 4. Without --yes a run that would write asks
+"Proceed? [y/N]" on a terminal; with no terminal it is refused (exit 4).
+
+.PP
+Not proven by this verb: that the lease address survives a change, what a
+cluster does when it does not, DNS registration (the dns key reports the
+operator's resolver, and gates nothing), and survival of a reboot. A reboot
+during a revert leaves it half-finished: the timer does not survive a reboot
+and nothing resumes it; the next run reports it.
+
+.PP
+Exit status: 0 when the node already was, or now is, converted AND proven by
+the final read-back; 4 when refused before anything was written (a shape or
+node the verb will not touch, a revert still pending, another managed
+interface, a ring on the interface, --revert-after too small, no terminal
+without --yes, a lock-wait timeout, a --host-key-fingerprint that is malformed
+or is not the target's pin, a target holding no SSH key without --no-ssh-key);
+3 when a change was sent and its outcome was not observed (a write timed out,
+or the node could not be read back); 1 for every other failure, including a
+node that was changed and does not read back as converted (the outcome says
+reverted or converted_unverified; after a commit NO automatic rollback
+happens and the output prints the manual recovery).
+
+
+.SH OPTIONS
+\fB--allow-ring-on-dhcp\fP[=false]
+	convert even though this node's corosync ring address sits on the interface (a lease that changes then breaks the ring)
+
+.PP
+\fB--dry-run\fP[=false]
+	read and judge everything, print the plan, write nothing
+
+.PP
+\fB--fqdn\fP=""
+	the node's FQDN, only to supply one the node lacks; it must agree with hostname -f when that has a domain
+
+.PP
+\fB-h\fP, \fB--help\fP[=false]
+	help for ensure
+
+.PP
+\fB--host-key-fingerprint\fP=""
+	the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: for a target holding no pin, the --no-ssh-key password connection must present that key, checked before the password is sent, instead of trusting the host key on first use; for a target holding a pin it must equal that pin, or nothing is dialed. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves.
+
+.PP
+\fB--lock-wait\fP=0s
+	how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time
+
+.PP
+\fB--no-ssh-key\fP[=false]
+	connect as root with the PVE password (PVEFORGE_PVE_PASSWORD, else a prompt) for this run only, as bootstrap --no-ssh-key does; the connection is checked against the target's stored host key pin, else --host-key-fingerprint, else the host key is trusted on first use; required for a target that holds no SSH key
+
+.PP
+\fB-o\fP, \fB--output\fP="kv"
+	output format: "kv" or "json"
+
+.PP
+\fB--revert-after\fP=5m0s
+	the dead-man revert: the node restores its pre-apply interfaces and hosts files by itself this long after it was armed unless the run committed (at least 4m5s, the post-apply budget)
+
+.PP
+\fB--roster\fP=""
+	path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)
+
+.PP
+\fB--yes\fP[=false]
+	confirm the write without asking (required when there is no terminal to ask on); has no effect with --dry-run
+
+
+.SH SEE ALSO
+\fBpveforge-network-dhcp(1)\fP

@@ -83,7 +83,20 @@ commit. Everything below is relative to that source distribution (up to commit
 
 ### Added
 
-- none
+- **`pveforge network dhcp ensure <target> <iface>`** (mutating): brings one
+  interface of a node to `inet dhcp` with its hostname sent, as root over SSH,
+  and proves it by reading the node back. It backs up the interfaces and hosts
+  files, arms a dead-man revert that is mutually exclusive with the commit
+  (a node-wide `flock` and one state file), installs a dhclient exit hook that
+  keeps the node's own-name `/etc/hosts` line on its lease (only while the state
+  names its own run and interface live), reloads, and exits 0 only after a
+  read-back made after the commit passes. One managed interface per node; a
+  corosync ring on the interface is refused without `--allow-ring-on-dhcp` and
+  warned about on every run; after a commit there is no automatic rollback and
+  the output prints the manual recovery. A changed lease, DNS registration and
+  survival of a reboot are not proven; a reboot during a revert leaves it
+  half-finished (see the README). Exit 3 and 4 as for the other root-SSH writes.
+  New man pages `pveforge-network-dhcp(1)` and `pveforge-network-dhcp-ensure(1)`.
 
 ### Fixed
 
@@ -99,4 +112,7 @@ commit. Everything below is relative to that source distribution (up to commit
 
 ### Contract
 
-- none
+- Additive: a new verb `network dhcp ensure` (mutating; exits 3 and 4), a new
+  group `network dhcp`, and the output keys of its report. No existing verb
+  gains an exit status, so nothing is breaking. The `network` group's
+  description now says it also changes interfaces (it already did).

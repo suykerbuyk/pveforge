@@ -22,6 +22,8 @@ internal/bootstrap/access.go | RootAccess.verifyPeerNode | a.pveum | READ
 internal/bootstrap/bootstrap.go | grantACL | session.Run | WRITE
 internal/bootstrap/bootstrap.go | runner.dropKeyOver | s.Run | WRITE
 internal/bootstrap/deps.go | realSSHSession.Run | s.c.Run | PASS
+internal/bootstrap/access_node.go | RootAccess.NodeRead | a.rootRun | READ
+internal/bootstrap/access_node.go | RootAccess.NodeWrite | a.rootRun | WRITE
 internal/bootstrap/inventory.go | RootAccess.rootOSAccounts | a.rootRun | READ
 internal/bootstrap/keys.go | RootAccess.AuthorizedKeys | a.rootRun | READ
 internal/bootstrap/pintls.go | capturePin | session.Run | READ

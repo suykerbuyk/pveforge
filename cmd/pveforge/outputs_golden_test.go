@@ -306,6 +306,7 @@ var outputTypes = map[string]reflect.Type{
 	"accessKeysResult":      reflect.TypeOf(accessKeysResult{}),
 	"bootstrapView":         reflect.TypeOf(bootstrapView{}),
 	"destroyReport":         reflect.TypeOf(destroyReport{}),
+	"dhcpReport":            reflect.TypeOf(dhcpReport{}),
 	"doctorReport":          reflect.TypeOf(doctorReport{}),
 	"enableReport":          reflect.TypeOf(enableReport{}),
 	"harnessRollbackResult": reflect.TypeOf(harnessRollbackResult{}),

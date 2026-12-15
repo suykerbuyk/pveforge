@@ -14,11 +14,12 @@ import (
 func newNetworkCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "network",
-		Short: "Inspect node-level network interfaces",
+		Short: "Inspect and change node-level network interfaces",
 	}
 	cmd.AddCommand(newNetworkGetCmd())
 	cmd.AddCommand(newNetworkBridgeCmd())
 	cmd.AddCommand(newNetworkSetCmd())
+	cmd.AddCommand(newNetworkDHCPCmd())
 	return cmd
 }
 
