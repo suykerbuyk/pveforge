@@ -792,8 +792,12 @@ func runVulnMod(t *testing.T, script, mode, mod, lie string, noGovulncheck bool)
 		"FAKE_MODE="+mode, "FAKE_REC="+rec, "FAKE_GO_LIE="+lie,
 		"GOFLAGS=-tags=polluted", "GOWORK=", "GOENV=", "GOTOOLCHAIN=local", "GOPROXY=off")
 	if noGovulncheck {
-		// a PATH with no govulncheck anywhere: only the system essentials
-		env = append(env, "PATH=/usr/bin:/bin:"+filepath.Dir(mustLookPath(t, "go")))
+		// a PATH with no govulncheck anywhere: only the system essentials. The
+		// directory of the go running this test comes FIRST: with GOTOOLCHAIN=local
+		// the script's `go list` cannot switch toolchains, and a runner image's
+		// older /usr/bin/go (CI: 1.26.11) ahead of setup-go's go fails it with
+		// "go.mod requires go >= ..." where a workstation's current system go passes.
+		env = append(env, "PATH="+filepath.Dir(mustLookPath(t, "go"))+":/usr/bin:/bin")
 	}
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()

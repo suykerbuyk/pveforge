@@ -360,9 +360,11 @@ printf '%s|%s|%s\n' "${GR_VMIDS[*]}" "${GR_STOP_ORDER[*]}" "${GR_START_ORDER[*]}
 			}
 			// A PATH with bash and every tool lib.sh + golden-reset.sh resolve
 			// (golden-reset resolves go and date).
+			// go's directory first: an older go in a system directory (a CI runner
+			// image's /usr/bin/go) must not shadow the go running this test.
 			seen := map[string]bool{}
 			var dirs []string
-			for _, tool := range []string{"bash", "jq", "flock", "stat", "sha256sum", "tr", "cat", "grep", "mktemp", "mkdir", "sleep", "date", "go"} {
+			for _, tool := range []string{"go", "bash", "jq", "flock", "stat", "sha256sum", "tr", "cat", "grep", "mktemp", "mkdir", "sleep", "date"} {
 				p, err := exec.LookPath(tool)
 				if err != nil {
 					t.Fatalf("%s is required: %v", tool, err)
