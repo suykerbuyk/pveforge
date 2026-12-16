@@ -374,14 +374,27 @@ func (op *DHCPEnsure) newRunID() string {
 	return NewRunID(op.now(), rnd)
 }
 
+// ensureRun fixes the run id and refuses a malformed one (a caller-supplied
+// RunID seam) BEFORE anything is written: the id becomes a path, a state value
+// and a unit name on the node.
+func (op *DHCPEnsure) ensureRun() error {
+	if op.run == "" {
+		op.run = op.newRunID()
+	}
+	if !ValidRunID(op.run) {
+		return fmt.Errorf("refused: the run id %q is not a valid run id; nothing was written", op.run)
+	}
+	return nil
+}
+
 // reserve is the run's first node-side write: the atomic check-and-reserve
 // under node.lock (RenderReserve). A refusal ("held by <state>") means nothing
 // of ours was written: it is returned as a plain error from Preflight, which
 // Run states as exit 4 while the gate is still closed. A reply that was not
 // seen is outcome-unknown (the reservation may or may not have been made).
 func (op *DHCPEnsure) reserve(ctx context.Context) error {
-	if op.run == "" {
-		op.run = op.newRunID()
+	if err := op.ensureRun(); err != nil {
+		return err
 	}
 	rctx, cancel := context.WithTimeout(sshexec.WithCommandTimeout(ctx, DHCPPhaseApply), DHCPPhaseApply)
 	defer cancel()
@@ -520,8 +533,8 @@ func (op *DHCPEnsure) PlanLines() []string {
 // Apply does the whole change and its proof; see the type's doc.
 func (op *DHCPEnsure) Apply(ctx context.Context) error {
 	p, f := op.paths(), op.pre
-	if op.run == "" {
-		op.run = op.newRunID()
+	if err := op.ensureRun(); err != nil {
+		return err
 	}
 	run := op.run
 	r := &op.Report

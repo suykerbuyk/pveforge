@@ -116,9 +116,10 @@ func (n *fakeNode) factsOut() string {
 		fixed := n.leaseFixed
 		sec(&b, "lease", 0, fmt.Sprintf("lease {\n  interface \"%s\";\n  fixed-address %s;\n  option dhcp-server-identifier 10.20.246.1;\n  option domain-name \"other.example\";\n  expire 3 2026/12/16 10:00:00;\n}\n", tIface, fixed))
 	} else {
-		sec(&b, "pidfile", 1, "cat: /run/dhclient.vmbr0.pid: No such file or directory")
-		sec(&b, "exe", 1, "readlink: missing operand")
-		sec(&b, "cmdline", 1, "")
+		// No client: the pidfile is TRULY absent, and the probes' text is what
+		// the REAL script prints for that (run on an empty tree), never a
+		// hand-written failure: see TestFacts_NoClient_*.
+		b.WriteString(n.tree.noClientSections())
 		sec(&b, "lease", 1, "cat: no such file")
 	}
 	sec(&b, "now", 0, fmt.Sprint(n.clock.Unix()))

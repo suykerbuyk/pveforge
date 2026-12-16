@@ -58,9 +58,15 @@ s getent sh -c 'getent hosts "$(hostname -f)"'
 s addr ip -4 -o addr show dev "$I"
 s link ip -o link show dev "$I"
 s pidfile cat "$PIDF"
-pid=$(cat "$PIDF")
+pid=$(cat "$PIDF" 2>/dev/null)
+case $pid in ""|*[!0-9]*|0*) pid= ;; esac
+if [ -n "$pid" ]; then
 s exe readlink "/proc/$pid/exe"
 s cmdline sh -c 'tr "\0" "\n" < "/proc/$1/cmdline"' sh "$pid"
+else
+s exe sh -c 'echo "no client: the pidfile is absent or not a pid"; exit 1'
+s cmdline sh -c 'echo "no client: the pidfile is absent or not a pid"; exit 1'
+fi
 s lease cat "$LEASEF"
 s now date +%%s
 s dhclientconf grep -n '^[[:space:]]*send[[:space:]]\{1,\}host-name' "$CONF"

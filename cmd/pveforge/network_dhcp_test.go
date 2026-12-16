@@ -81,9 +81,11 @@ func (n *dhcpNode) facts() string {
 		dsec(&b, "cmdline", 0, strings.Join([]string{"/sbin/dhclient", "-pf", n.p.PidDir + "/dhclient.vmbr0.pid", "-lf", n.p.LeaseDir + "/dhclient.vmbr0.leases", "vmbr0"}, "\n"))
 		dsec(&b, "lease", 0, "lease {\n  interface \"vmbr0\";\n  fixed-address "+n.addr+";\n  option dhcp-server-identifier 10.20.246.1;\n  expire 3 2026/12/16 10:00:00;\n}\n")
 	} else {
+		// as the real script prints them for an absent pidfile (idempotent's
+		// TestFacts_NoClient_* runs the real one): exe and cmdline fail "no client"
 		dsec(&b, "pidfile", 1, "cat: no such file")
-		dsec(&b, "exe", 1, "")
-		dsec(&b, "cmdline", 1, "")
+		dsec(&b, "exe", 1, "no client: the pidfile is absent or not a pid")
+		dsec(&b, "cmdline", 1, "no client: the pidfile is absent or not a pid")
 		dsec(&b, "lease", 1, "cat: no such file")
 	}
 	dsec(&b, "now", 0, fmt.Sprint(time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC).Unix()))

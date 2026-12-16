@@ -3,6 +3,7 @@ package idempotent
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -53,7 +54,14 @@ func (p DHCPPaths) Lock() string { return p.StateDir + "/node.lock" }
 func (p DHCPPaths) State() string { return p.StateDir + "/node.state" }
 
 // RunDir is one run's backup directory.
-func (p DHCPPaths) RunDir(run string) string { return p.BackupRoot + "/" + run }
+func (p DHCPPaths) RunDir(run string) string {
+	if !ValidRunID(run) {
+		// an empty or malformed id would make this the backup root itself
+		// (rm -r of it) or a path outside it
+		panic("idempotent: RunDir of an invalid run id " + strconv.Quote(run))
+	}
+	return p.BackupRoot + "/" + run
+}
 
 // RevertScript is the run's rendered revert.sh.
 func (p DHCPPaths) RevertScript(run string) string { return p.RunDir(run) + "/revert.sh" }

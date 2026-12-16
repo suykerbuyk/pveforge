@@ -2,6 +2,7 @@ package idempotent
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/suykerbuyk/pveforge/internal/dispatch"
 )
 
 // These tests run the scripts pveforge sends to a node (the hook, revert.sh,
@@ -932,5 +935,152 @@ func TestReserve_AnExistingStateDirThatIsNotPrivateIsNotTrusted(t *testing.T) {
 	}
 	if st := strings.TrimSpace(tr.read(tr.P.State())); strings.HasPrefix(st, "applying:") {
 		t.Errorf("reserved in an untrusted directory: %q", st)
+	}
+}
+
+// ---- the empty-pid probe (found live): a missing pidfile must be modelled as TRULY absent ----
+
+// INSTRUMENT THAT LIES GREEN (for doc/instruments-that-lie-green.md): a probe
+// path built from an empty variable resolves to a different, real object.
+// `/proc/$pid/cmdline` with pid="" is `/proc//cmdline` == /proc/cmdline, the
+// kernel command line, rc 0: the probe "succeeds" on the wrong object. The
+// fakes had hand-written the absent client as a failing probe, so they could
+// never show it; the real script on a tree with NO pidfile does.
+
+// noClientSections is the exe/cmdline/pidfile section text the REAL facts
+// script prints for a node with no client (an empty tree: no pidfile at all).
+func (tr *dhcpTree) noClientSections() string {
+	tr.t.Helper()
+	_ = os.Remove(filepath.Join(tr.P.PidDir, "dhclient."+tIface+".pid"))
+	out, errOut, rc := tr.run(FactsScript(tr.P, tIface))
+	if rc != 0 {
+		tr.t.Fatalf("facts exited %d: %s", rc, errOut)
+	}
+	a := strings.Index(out, "@@begin pidfile")
+	b := strings.Index(out, "@@begin lease")
+	if a < 0 || b < a {
+		tr.t.Fatalf("no pidfile..lease span in %q", out)
+	}
+	return out[a:b]
+}
+
+func (tr *dhcpTree) factsWithPidfile(content string, present bool) *DHCPFacts {
+	tr.t.Helper()
+	pf := filepath.Join(tr.P.PidDir, "dhclient."+tIface+".pid")
+	if present {
+		tr.write(pf, content)
+	} else {
+		_ = os.Remove(pf)
+	}
+	out, errOut, rc := tr.run(FactsScript(tr.P, tIface))
+	if rc != 0 {
+		tr.t.Fatalf("facts exited %d: %s", rc, errOut)
+	}
+	return ParseDHCPFacts(out)
+}
+
+func TestFacts_NoClient_AbsentPidfileIsNoClientNotTheKernelCmdline(t *testing.T) {
+	f := newDHCPTree(t).factsWithPidfile("", false)
+	if argv, ok := f.ClientArgv(); ok {
+		t.Fatalf("a node with no pidfile produced a client argv %q (the /proc//cmdline trap)", argv)
+	}
+	if f.ClientPID() != "" || f.S["exe"].OK() {
+		t.Errorf("pid %q exe %+v: want no client", f.ClientPID(), f.S["exe"])
+	}
+	if b := f.S["cmdline"].Body; !strings.Contains(b, "no client") {
+		t.Errorf("cmdline body %q: want the explicit no-client text", b)
+	}
+}
+
+func TestFacts_NoClient_GarbageAndDeadAndMalformedPids(t *testing.T) {
+	// a real exited pid: start and reap a process
+	c := exec.Command("true")
+	must(t, c.Run())
+	dead := fmt.Sprint(c.Process.Pid)
+	for name, content := range map[string]string{
+		"garbage":      "not-a-pid\n",
+		"empty file":   "",
+		"zero":         "0\n",
+		"leading zero": "01\n",
+		"negative":     "-1\n",
+		"two lines":    "1\n2\n",
+		"a path":       "../self\n",
+		"self":         "self\n", // /proc/self is a real object: the probe's own shell
+		"dead pid":     dead + "\n",
+	} {
+		f := newDHCPTree(t).factsWithPidfile(content, true)
+		if argv, ok := f.ClientArgv(); ok {
+			t.Errorf("%s: a client argv %q for a pidfile that names no running client", name, argv)
+		}
+		// a malformed pid is "no client", explicitly, before any /proc path is built
+		if name != "dead pid" && !strings.Contains(f.S["cmdline"].Body, "no client") {
+			t.Errorf("%s: cmdline body %q, want the explicit no-client result", name, f.S["cmdline"].Body)
+		}
+	}
+}
+
+func TestFacts_NoClient_ARunningPidIsStillRead(t *testing.T) {
+	c := exec.Command("sleep", "30")
+	must(t, c.Start())
+	t.Cleanup(func() { _ = c.Process.Kill(); _, _ = c.Process.Wait() })
+	f := newDHCPTree(t).factsWithPidfile(fmt.Sprint(c.Process.Pid)+"\n", true)
+	argv, ok := f.ClientArgv()
+	if !ok || len(argv) != 2 || argv[0] != "sleep" || argv[1] != "30" {
+		t.Fatalf("argv %q ok %t: a valid running pid must be probed", argv, ok)
+	}
+}
+
+func TestPreflight_StaticNodeWithNoClientIsNotRefusedOnArgv(t *testing.T) {
+	n := newFakeNode(t) // unbound: the fake serves the real script's no-client sections
+	op := n.op()
+	if _, err := op.Read(bg); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.Preflight(bg); err != nil {
+		t.Fatalf("Preflight on a static node with no client must proceed (nil), got: %v", err)
+	}
+	// the no-client facts are really what Preflight saw
+	if _, ok := op.pre.ClientArgv(); ok || op.pre.ClientPID() != "" {
+		t.Errorf("the facts carry a client: pid %q", op.pre.ClientPID())
+	}
+}
+
+func TestReserve_AMalformedCallerRunIDIsRefusedBeforeAnyWrite(t *testing.T) {
+	for _, bad := range []string{"x", "../a", "a/b", "20261213T101500Z-zzzzzz", "20261213T101500Z-a1b2c3\n"} {
+		n := newFakeNode(t)
+		op := n.op()
+		op.RunID = func() string { return bad }
+		if _, err := op.Read(bg); err != nil {
+			t.Fatal(err)
+		}
+		ctx, _ := dispatch.With(bg)
+		err := op.Preflight(ctx)
+		if err == nil || !strings.Contains(err.Error(), "not a valid run id") {
+			t.Errorf("%q: Preflight err %v, want the run-id refusal", bad, err)
+		}
+		if n.reserves != 0 || dispatch.Opened(ctx) {
+			t.Errorf("%q: reserves %d, gate opened %t: something was written", bad, n.reserves, dispatch.Opened(ctx))
+		}
+		// Apply on its own refuses too (it would otherwise reserve itself)
+		op2 := n.op()
+		op2.RunID = func() string { return bad }
+		_, _ = op2.Read(bg)
+		if err := op2.Apply(bg); err == nil || n.reserves != 0 {
+			t.Errorf("%q: Apply err %v reserves %d", bad, err, n.reserves)
+		}
+	}
+}
+
+func TestRunDir_RefusesAnInvalidRunID(t *testing.T) {
+	p := newDHCPTree(t).P
+	for _, bad := range []string{"", "x", "../a", "a/b"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("RunDir(%q) did not panic: it would address the backup root or outside it", bad)
+				}
+			}()
+			_ = p.RunDir(bad)
+		}()
 	}
 }
