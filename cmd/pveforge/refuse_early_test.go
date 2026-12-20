@@ -47,7 +47,7 @@ func recordPrompts(t *testing.T, stopAt string) *promptLog {
 		}
 		return value, nil
 	}
-	promptRosterPassphrase = func(context.Context) (string, error) { return record("passphrase", rosterPassphrase) }
+	promptRosterPassphrase = func(context.Context, string) (string, error) { return record("passphrase", rosterPassphrase) }
 	bootstrapPassphrase = func(context.Context, string) (string, error) { return record("passphrase", rosterPassphrase) }
 	promptPVEPassword = func(context.Context) (string, error) { return record("password", "pw") }
 	importStdinIsTerminal = func() bool { return false }

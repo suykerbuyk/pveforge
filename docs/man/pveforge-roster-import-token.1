@@ -16,7 +16,8 @@ Import an API token minted outside pveforge into the roster.
 The secret is read from stdin, which must NOT be a terminal: pipe it from
 wherever the token was minted. There is no flag or environment variable for
 it. The roster passphrase therefore cannot be prompted for either: set
-PVEFORGE_ROSTER_PASSPHRASE.
+PVEFORGE_ROSTER_PASSPHRASE, or PVEFORGE_ROSTER_PASSPHRASE_COMMAND to a helper
+that prints it (the helper runs with stdin closed, so it cannot read the token).
 
 .PP
 Before anything is written, PVE is asked, as the token, what it can do, and

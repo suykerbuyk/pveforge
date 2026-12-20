@@ -206,25 +206,21 @@ func DecryptString(armored string, passphrase string) ([]byte, error) {
 	return out, nil
 }
 
-// ResolvePassphrase reads the roster's master passphrase from
-// PVEFORGE_ROSTER_PASSPHRASE, falling back to an interactive terminal
-// prompt. It errors rather than hanging when neither is available, so
-// pveforge stays safe to invoke from scripts, cron, and CI. A command uses
-// ResolvePassphraseContext instead, so a signal ends its prompt.
-func ResolvePassphrase() (string, error) {
-	return ResolvePassphraseContext(context.Background())
-}
-
-// ResolvePassphraseContext is ResolvePassphrase whose prompt ends when ctx
-// does (ReadSecret): a signal at the prompt restores the terminal and
-// returns ErrPromptInterrupted instead of leaving the read blocked.
-func ResolvePassphraseContext(ctx context.Context) (string, error) {
-	if v, ok := os.LookupEnv(PassphraseEnvVar); ok && v != "" {
-		return v, nil
+// ResolvePassphraseContext resolves the passphrase of the roster at path:
+// PVEFORGE_ROSTER_PASSPHRASE, else the helper named by
+// PVEFORGE_ROSTER_PASSPHRASE_COMMAND (run with the roster's canonical path),
+// else an interactive terminal prompt, else an error. It errors rather than
+// hanging when none is available, so pveforge stays safe to invoke from
+// scripts, cron, and CI. A configured source that fails is a refusal: it
+// never falls through to the prompt. ctx ends the helper and the prompt: a
+// signal at the prompt restores the terminal and returns ErrPromptInterrupted.
+func ResolvePassphraseContext(ctx context.Context, path string) (string, error) {
+	if pass, found, err := resolveFromSources(ctx, path); found || err != nil {
+		return pass, err
 	}
 	fd := int(os.Stdin.Fd())
 	if !stdinIsTerminal(fd) {
-		return "", fmt.Errorf("no roster passphrase available: set %s or run interactively", PassphraseEnvVar)
+		return "", errNoPassphraseSource()
 	}
 	return promptPassphrase(ctx, fd, "Roster passphrase: ", "roster passphrase")
 }
@@ -235,15 +231,15 @@ func ResolvePassphraseContext(ctx context.Context) (string, error) {
 // roster at path holds no secret yet (or cannot be read to show it does),
 // it is asked for twice, and two entries that differ are refused
 // (ErrPassphraseMismatch) before anything happens. A passphrase from
-// PVEFORGE_ROSTER_PASSPHRASE is taken as given: a script has no second
-// entry to compare.
+// PVEFORGE_ROSTER_PASSPHRASE or the helper is taken as given: a script has
+// no second entry to compare.
 func ResolvePassphraseForWriteContext(ctx context.Context, path string) (string, error) {
-	if v, ok := os.LookupEnv(PassphraseEnvVar); ok && v != "" {
-		return v, nil
+	if pass, found, err := resolveFromSources(ctx, path); found || err != nil {
+		return pass, err
 	}
 	fd := int(os.Stdin.Fd())
 	if !stdinIsTerminal(fd) {
-		return "", fmt.Errorf("no roster passphrase available: set %s or run interactively", PassphraseEnvVar)
+		return "", errNoPassphraseSource()
 	}
 	if holdsSecret(path) {
 		return promptPassphrase(ctx, fd, "Roster passphrase: ", "roster passphrase")
@@ -375,14 +371,14 @@ type ResolvedTarget struct {
 
 // TokenSecret decrypts t's API token secret, and nothing else: the SSH key,
 // if t holds one, stays sealed. A passphrase that does not open the secret
-// is ErrWrongPassphrase, naming PassphraseEnvVar.
+// is ErrWrongPassphrase, naming no variable (the source may be a command).
 func (t *Target) TokenSecret(passphrase string) ([]byte, error) {
 	if t.Token == nil {
 		return nil, fmt.Errorf("target %q holds no API token", t.ID)
 	}
 	pt, err := DecryptString(t.Token.SecretEnc, passphrase)
 	if errors.Is(err, age.ErrIncorrectIdentity) {
-		return nil, fmt.Errorf("%w: it does not open the token secret of target %s; check %s", ErrWrongPassphrase, t.ID, PassphraseEnvVar)
+		return nil, fmt.Errorf("%w: it does not open the token secret of target %s; check the roster passphrase source", ErrWrongPassphrase, t.ID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("decrypt token secret for %q: %w", t.ID, err)

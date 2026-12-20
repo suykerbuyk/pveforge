@@ -146,8 +146,10 @@ refused at load with the key and its line. The TOML library alone would match
 keys regardless of case and let the last spelling win.
 
 Secrets are encrypted at rest with age (scrypt passphrase). The passphrase is
-taken from `PVEFORGE_ROSTER_PASSPHRASE`, else from a no-echo prompt when stdin
-is a terminal, else the command fails. There is deliberately no flag for any
+taken from `PVEFORGE_ROSTER_PASSPHRASE`, else from the helper named by
+`PVEFORGE_ROSTER_PASSPHRASE_COMMAND`, else from a no-echo prompt when stdin
+is a terminal, else the command fails. A configured source that fails is a
+refusal: it never falls through to the prompt. There is deliberately no flag for any
 secret. A roster that holds no secret yet takes its passphrase from the first
 `bootstrap` or `roster import-token` that writes one; `bootstrap` then asks for
 it twice when it prompts (`import-token` never prompts).
@@ -157,12 +159,39 @@ and nothing but the roster file is touched. For scripts: sourcing the variable f
 shell history. Typing `export PVEFORGE_ROSTER_PASSPHRASE=…` at a prompt does
 not.
 
+To keep rosters with different passphrases out of the environment altogether,
+set `PVEFORGE_ROSTER_PASSPHRASE_COMMAND` to ONE absolute path to an executable
+(no shell, no arguments, no `PATH` search). pveforge runs it with the roster's
+canonical path (absolute, symlinks resolved) as its only argument; it prints
+the passphrase on stdout (at most 4 KiB, one line, one trailing newline
+removed) and exits 0. It runs with stdin closed, stderr discarded, a fixed
+30 s limit, its own process group (killed whole on timeout, on cancellation and after exit; a
+descendant that starts its own session escapes it and is not killed) and an allow-listed
+environment: `PATH`, `HOME`, `USER`, `LANG`, `SSH_AUTH_SOCK`, `XDG_*`, `AGE_*`
+and `GPG_*`, each only if set (an absent `HOME` stays absent). The two
+passphrase variables and `PVEFORGE_PVE_PASSWORD` never reach it. It runs in its
+own session with NO controlling terminal, so it must be non-interactive (an
+unencrypted age identity, or an agent: gpg-agent, ssh-agent, age plugins;
+`SSH_AUTH_SOCK`, `AGE_*` and `GPG_*` are passed through). A helper that reads
+`/dev/tty` fails at once instead of waiting. If `PVEFORGE_ROSTER_PASSPHRASE` is also set it wins, the
+command is not run, and one `notice:` line says so. The helper must not be
+setuid, setgid or writable by group or other; a symlink to such an executable
+is fine. The path it receives changes if the roster file is moved. Only the
+passphrase of an existing roster comes from the helper: the NEW passphrase of
+`roster rekey` is still typed. For an age-encrypted vault:
+
+```sh
+#!/bin/sh
+exec age -d -i "$HOME/.config/age/id.txt" "$HOME/secrets/$(basename "$1").age"
+```
+
 ## Environment
 
 | Variable | Used for |
 |---|---|
 | `PVEFORGE_ROSTER` | Roster path, when `--roster` is not given |
-| `PVEFORGE_ROSTER_PASSPHRASE` | The roster passphrase; without it, a terminal prompt (never for `roster import-token`, whose stdin is the token secret). Removed from `exec`'s command's environment |
+| `PVEFORGE_ROSTER_PASSPHRASE` | The roster passphrase; without it, `PVEFORGE_ROSTER_PASSPHRASE_COMMAND`, else a terminal prompt (never for `roster import-token`, whose stdin is the token secret). Removed from `exec`'s command's environment |
+| `PVEFORGE_ROSTER_PASSPHRASE_COMMAND` | Absolute path of a helper that prints the passphrase of the roster whose canonical path it is given as its only argument; used only when `PVEFORGE_ROSTER_PASSPHRASE` is not set. Removed from `exec`'s command's environment |
 | `PVEFORGE_PVE_PASSWORD` | `bootstrap`'s PAM login password, and root's password for `user ensure`, `group ensure`, `acl grant`, `access inventory` and `access keys` with `--no-ssh-key`; without it, a terminal prompt. Removed from `exec`'s command's environment |
 | `PVEFORGE_HARNESS_AGE_IDENTITY_FILE` | Not read by pveforge. The nested-harness secrets helper (`hack/harness/unlock.sh`): a file holding one consumer's private age identity, mode 0600 or 0400, owned by the user; see "Harness secrets". Removed from `unlock.sh run`'s command's environment |
 | `PVEFORGE_HARNESS_AGE_IDENTITY` | Not read by pveforge. The same identity's content, for a CI runner's secret store; exactly one of the two may be set. Removed from `unlock.sh run`'s command's environment |
@@ -266,7 +295,8 @@ mint-token-somehow | PVEFORGE_ROSTER_PASSPHRASE=… \
 ```
 
 The secret is read from stdin only, and stdin must not be a terminal, so the
-roster passphrase must come from `PVEFORGE_ROSTER_PASSPHRASE`. The token
+roster passphrase must come from `PVEFORGE_ROSTER_PASSPHRASE` or
+`PVEFORGE_ROSTER_PASSPHRASE_COMMAND`. The token
 must prove it holds exactly the `--grant` scopes before anything is written.
 Nothing on PVE is created or revoked. A target that already holds a different
 token is refused unless `--replace` is given; the replaced token stays live on
@@ -283,7 +313,8 @@ PVEFORGE_ROSTER_PASSPHRASE=… pveforge exec qa-pve-01 -- sh -c '
 
 `exec` decrypts the target's API token and replaces itself with the command
 (execve). The command's environment gains `PVEFORGE_PVE_AUTHORIZATION` and
-loses `PVEFORGE_ROSTER_PASSPHRASE` and `PVEFORGE_PVE_PASSWORD`; everything
+loses `PVEFORGE_ROSTER_PASSPHRASE`, `PVEFORGE_ROSTER_PASSPHRASE_COMMAND` and
+`PVEFORGE_PVE_PASSWORD`; everything
 else passes through. Its exit status is the command's own.
 
 - Only a target marked `export = "token"` in the roster is handed out. The

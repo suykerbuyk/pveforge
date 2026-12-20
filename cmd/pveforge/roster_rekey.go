@@ -26,8 +26,9 @@ secret and each SSH private key) is decrypted with the current passphrase and
 encrypted again under a new one. Nothing is contacted: no node, no token on
 PVE. Only the roster file changes.
 
-The current passphrase comes from PVEFORGE_ROSTER_PASSPHRASE or a prompt, and
-must open EVERY secret in the roster, or nothing is written. The new one is
+The current passphrase comes from PVEFORGE_ROSTER_PASSPHRASE, else the helper
+named by PVEFORGE_ROSTER_PASSPHRASE_COMMAND (run once, with this roster's path),
+else a prompt, and must open EVERY secret in the roster, or nothing is written. The new one is
 read from a terminal only (never an environment variable or a pipe), twice,
 and must differ from the current one.
 
@@ -47,7 +48,7 @@ then seal the new passphrase into hack/harness/secrets.age.`,
 			if err != nil {
 				return dispatch.Refuse(cmd.Context(), err)
 			}
-			old, err := rekeyOldPassphrase(cmd.Context())
+			old, err := rekeyOldPassphrase(cmd.Context(), path)
 			if err != nil {
 				return dispatch.Refuse(cmd.Context(), err)
 			}

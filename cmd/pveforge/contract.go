@@ -245,6 +245,7 @@ func envTable() []envSchema {
 		{Name: "PVEFORGE_PVE_PASSWORD", Direction: "in", Secret: true, Scope: "core", ExecChild: "removed"},
 		{Name: "PVEFORGE_ROSTER", Direction: "in", Scope: "core"},
 		{Name: "PVEFORGE_ROSTER_PASSPHRASE", Direction: "in", Secret: true, Scope: "core", ExecChild: "removed"},
+		{Name: "PVEFORGE_ROSTER_PASSPHRASE_COMMAND", Direction: "in", Scope: "core", ExecChild: "removed"},
 		{Name: "all_proxy", Direction: "in", Scope: "harness"},
 		{Name: "http_proxy", Direction: "in", Scope: "proxy"},
 		{Name: "https_proxy", Direction: "in", Scope: "proxy"},

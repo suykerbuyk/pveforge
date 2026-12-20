@@ -51,9 +51,10 @@ var envFuncs = map[string]bool{
 // its child; the harness guard injects the process environment into its checks;
 // the harness secrets tool passes it to its helper.
 var environSites = map[string]string{
-	"cmd/pveforge/exec.go":                 "execEnv: the child's environment, minus the roster passphrase and PVE password, plus the authorization variable",
-	"internal/harness/guard.go":            "Open injects the process environment into the guard (read through lookupEnv)",
-	"cmd/pveforge-harness-secrets/main.go": "the secrets tool hands the process environment to harnesssecrets.Main",
+	"cmd/pveforge/exec.go":                  "execEnv: the child's environment, minus the roster passphrase and PVE password, plus the authorization variable",
+	"internal/roster/passphrase_command.go": "helperEnv: the passphrase helper's allow-listed environment, copied from the process environment minus the roster passphrase variables and the PVE password",
+	"internal/harness/guard.go":             "Open injects the process environment into the guard (read through lookupEnv)",
+	"cmd/pveforge-harness-secrets/main.go":  "the secrets tool hands the process environment to harnesssecrets.Main",
 }
 
 var envNameRE = regexp.MustCompile(`^(PVEFORGE|HARNESS)_[A-Z0-9_]+$`)

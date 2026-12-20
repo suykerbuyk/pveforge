@@ -20,7 +20,7 @@ func resolveRoutedClient(cmd *cobra.Command, targetID string) (*pve.RoutedClient
 	if err != nil {
 		return nil, err
 	}
-	passphrase, err := roster.ResolvePassphraseContext(cmd.Context())
+	passphrase, err := roster.ResolvePassphraseContext(cmd.Context(), rosterPath)
 	if err != nil {
 		return nil, err
 	}

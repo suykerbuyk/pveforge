@@ -25,7 +25,7 @@ const authorizationEnvVar = "PVEFORGE_PVE_AUTHORIZATION"
 // execStrippedEnv are removed from the command's environment: the roster
 // passphrase would open every secret in the roster, and the PAM password is
 // a login, not a token.
-var execStrippedEnv = []string{roster.PassphraseEnvVar, pvePasswordEnvVar}
+var execStrippedEnv = roster.NeverInheritedEnv
 
 // Seams for the tests that pin their order (harden before decrypt) and
 // their arguments without replacing this process.
@@ -47,8 +47,8 @@ command (execve), whose environment gains exactly one variable:
   ` + authorizationEnvVar + `=PVEAPIToken=<token id>=<secret>
 
 That is the value of the Authorization header PVE's API takes.
-` + roster.PassphraseEnvVar + ` and ` + pvePasswordEnvVar + ` are removed from
-the command's environment; everything else passes through. The command's
+` + roster.PassphraseEnvVar + `, ` + roster.PassphraseCommandEnvVar + ` and ` + pvePasswordEnvVar + `
+are removed from the command's environment; everything else passes through. The command's
 exit status is its own. Nothing is written to disk and no host is contacted.
 One line on stderr names the token id, the target and the command, never the
 secret.
@@ -114,7 +114,7 @@ environment (env, printenv, set, a debug log): it prints the secret.`,
 			if t.Token == nil {
 				return dispatch.Refuse(cmd.Context(), fmt.Errorf("target %q holds no API token", targetID))
 			}
-			pass, err := roster.ResolvePassphraseContext(cmd.Context())
+			pass, err := roster.ResolvePassphraseContext(cmd.Context(), rosterPath)
 			if err != nil {
 				return dispatch.Refuse(cmd.Context(), err)
 			}

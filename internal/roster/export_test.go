@@ -154,8 +154,8 @@ func TestTarget_TokenSecret(t *testing.T) {
 		t.Fatalf("TokenSecret = %q, %v", got, err)
 	}
 	_, err = tgt.TokenSecret("wrong")
-	if !errors.Is(err, ErrWrongPassphrase) || !strings.Contains(err.Error(), PassphraseEnvVar) {
-		t.Errorf("wrong passphrase: %v, want ErrWrongPassphrase naming %s", err, PassphraseEnvVar)
+	if !errors.Is(err, ErrWrongPassphrase) || !strings.Contains(err.Error(), "passphrase source") {
+		t.Errorf("wrong passphrase: %v, want ErrWrongPassphrase pointing at the passphrase source", err)
 	}
 	if _, err := (&Target{ID: "bare"}).TokenSecret("pw"); err == nil {
 		t.Error("a target with no token returned a secret")

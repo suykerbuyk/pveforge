@@ -60,8 +60,8 @@ func TestBootstrap_WrongRosterPassphraseRefusedFirst(t *testing.T) {
 	if stdout != "" || strings.Count(stderr, "\n") != 1 ||
 		!strings.Contains(stderr, "wrong roster passphrase") ||
 		!strings.Contains(stderr, "token secret of target held") ||
-		!strings.Contains(stderr, roster.PassphraseEnvVar) {
-		t.Errorf("stdout %q, stderr %q: want one line naming the wrong passphrase, the secret it failed on and %s", stdout, stderr, roster.PassphraseEnvVar)
+		!strings.Contains(stderr, "passphrase source") {
+		t.Errorf("stdout %q, stderr %q: want one line naming the wrong passphrase, the secret it failed on and the passphrase source", stdout, stderr)
 	}
 	if tr.calls != 0 {
 		t.Errorf("the transport was used %d time(s) after a wrong passphrase", tr.calls)
@@ -152,7 +152,7 @@ func TestImportToken_WrongRosterPassphraseRefusedFirst(t *testing.T) {
 		t.Fatalf("exit %d, want 4 (refused before any write); stderr %q", code, stderr)
 	}
 	if stdout != "" || strings.Count(stderr, "\n") != 1 ||
-		!strings.Contains(stderr, "wrong roster passphrase") || !strings.Contains(stderr, roster.PassphraseEnvVar) {
+		!strings.Contains(stderr, "wrong roster passphrase") || !strings.Contains(stderr, "passphrase source") {
 		t.Errorf("stdout %q, stderr %q: want one line naming the wrong passphrase and %s", stdout, stderr, roster.PassphraseEnvVar)
 	}
 	if c.stdinReads != 0 || len(c.v.cfgs) != 0 {

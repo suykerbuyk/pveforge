@@ -38,7 +38,7 @@ func withRekeyPrompts(t *testing.T, old, next string) *int {
 	origOld, origNew := rekeyOldPassphrase, rekeyNewPassphrase
 	t.Cleanup(func() { rekeyOldPassphrase, rekeyNewPassphrase = origOld, origNew })
 	calls := 0
-	rekeyOldPassphrase = func(context.Context) (string, error) { return old, nil }
+	rekeyOldPassphrase = func(context.Context, string) (string, error) { return old, nil }
 	rekeyNewPassphrase = func(context.Context) (string, error) { calls++; return next, nil }
 	return &calls
 }

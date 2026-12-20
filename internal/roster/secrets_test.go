@@ -2,6 +2,7 @@ package roster
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"testing"
 )
@@ -76,9 +77,9 @@ func TestEncryptString_NondeterministicCiphertext(t *testing.T) {
 
 func TestResolvePassphrase_EnvVar(t *testing.T) {
 	t.Setenv(PassphraseEnvVar, "from-env")
-	got, err := ResolvePassphrase()
+	got, err := ResolvePassphraseContext(context.Background(), "")
 	if err != nil {
-		t.Fatalf("ResolvePassphrase: %v", err)
+		t.Fatalf("ResolvePassphraseContext: %v", err)
 	}
 	if got != "from-env" {
 		t.Fatalf("got %q, want %q", got, "from-env")
@@ -90,7 +91,7 @@ func TestResolvePassphrase_NonInteractiveNoEnv(t *testing.T) {
 	_ = os.Unsetenv(PassphraseEnvVar)
 	// In the test environment stdin is not a terminal, so this must error
 	// cleanly rather than block waiting for input.
-	if _, err := ResolvePassphrase(); err == nil {
+	if _, err := ResolvePassphraseContext(context.Background(), ""); err == nil {
 		t.Fatal("expected error with no env var and non-interactive stdin")
 	}
 }

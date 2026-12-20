@@ -3,10 +3,13 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/suykerbuyk/pveforge/internal/pve"
+	"github.com/suykerbuyk/pveforge/internal/roster"
 )
 
 const (
@@ -74,5 +77,33 @@ func TestQmcreateSpellingErrors(t *testing.T) {
 	st, _ := pve.ParseUPIDSpelling(tokenStart)
 	if errs := qmcreateSpellingErrors(st, 150); len(errs) == 0 {
 		t.Error("qmstart checked as qmcreate: want a type mismatch")
+	}
+}
+
+// AC-13 site 8: the capture tool resolves its passphrase from the helper
+// with the canonical path of the roster it was given. run() parses the
+// process-global flag set, so this is the one test that calls it.
+func TestRun_PassphraseCommandGetsTheRosterPath(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := filepath.Join(dir, "r.toml")
+	marker := filepath.Join(dir, "calls")
+	h := filepath.Join(dir, "h.sh")
+	if err := os.WriteFile(h, []byte("#!/bin/sh\necho \"$1\" >> "+marker+"\nexit 3\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(roster.PassphraseEnvVar, "")
+	t.Setenv(roster.PassphraseCommandEnvVar, h)
+	origArgs := os.Args
+	t.Cleanup(func() { os.Args = origArgs })
+	os.Args = []string{"pveforge-harness-capture", "-roster", rp, "-target", "t"}
+	if code := run(); code != 1 {
+		t.Errorf("run() = %d, want 1 (the helper failed)", code)
+	}
+	b, _ := os.ReadFile(marker)
+	if got := strings.TrimSpace(string(b)); got != rp {
+		t.Errorf("helper called with %q, want %q", got, rp)
 	}
 }

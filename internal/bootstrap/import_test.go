@@ -194,8 +194,8 @@ func TestImport_UndecryptableHeldTokenIsRefused(t *testing.T) {
 		o.Replace = replace
 		v := &importValidator{}
 		_, err := Import(context.Background(), o, v)
-		if !errors.Is(err, ErrTokenUndecryptable) || !strings.Contains(err.Error(), roster.PassphraseEnvVar) {
-			t.Errorf("replace=%v: Import = %v, want ErrTokenUndecryptable naming %s", replace, err, roster.PassphraseEnvVar)
+		if !errors.Is(err, ErrTokenUndecryptable) || !strings.Contains(err.Error(), "passphrase source") {
+			t.Errorf("replace=%v: Import = %v, want ErrTokenUndecryptable pointing at the passphrase source", replace, err)
 		}
 		if len(v.cfgs) != 0 {
 			t.Errorf("replace=%v: validated %d time(s), want none", replace, len(v.cfgs))

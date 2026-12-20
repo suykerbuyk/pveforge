@@ -245,7 +245,7 @@ func run() int {
 	}
 
 	ctx := context.Background()
-	passphrase, err := roster.ResolvePassphraseContext(ctx)
+	passphrase, err := roster.ResolvePassphraseContext(ctx, *rosterPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pveforge-harness-capture: resolve passphrase: %v\n", err)
 		return 1

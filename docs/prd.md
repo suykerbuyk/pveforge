@@ -842,9 +842,12 @@ removal's behaviour on pmxcfs is owed a live check on the nested harness.
   passphrase recipient at work factor logN 18 (age's default, about 0.8s per
   derivation). `filippo.io/age` is embedded, never shelled out to.
 - **The passphrase is never a CLI argument.** It comes from
-  `PVEFORGE_ROSTER_PASSPHRASE`, else a no-echo prompt on a terminal, else the
-  command fails rather than hang. `roster import-token` reads the token secret
-  from stdin, so its passphrase must come from the environment. In memory the
+  `PVEFORGE_ROSTER_PASSPHRASE`, else the helper named by
+  `PVEFORGE_ROSTER_PASSPHRASE_COMMAND` (run with the roster's canonical path,
+  in its own session with no controlling terminal, so non-interactive),
+  else a no-echo prompt on a terminal, else the command fails rather than
+  hang. `roster import-token` reads the token secret from stdin, so its
+  passphrase must come from the environment or the helper. In memory the
   passphrase is a type that prints as `[redacted]` under every format verb.
 - **Every encrypting write proves the passphrase first.** It must open a
   secret the roster already holds (`roster.ErrWrongPassphrase`,
@@ -889,7 +892,8 @@ removal's behaviour on pmxcfs is owed a live check on the nested harness.
 `pveforge exec <target> -- <command>` decrypts the target's API token and replaces itself (execve) with
 the command, whose environment gains exactly one variable,
 `PVEFORGE_PVE_AUTHORIZATION=PVEAPIToken=<token id>=<secret>`, and loses
-`PVEFORGE_ROSTER_PASSPHRASE` and `PVEFORGE_PVE_PASSWORD`. Only a target the
+`PVEFORGE_ROSTER_PASSPHRASE`, `PVEFORGE_ROSTER_PASSPHRASE_COMMAND` and
+`PVEFORGE_PVE_PASSWORD`. Only a target the
 roster marks `export = "token"` by hand can be exported, and the SSH key never
 leaves. On Linux pveforge makes itself non-dumpable before it decrypts
 (`nodump.Set`); after the execve the command is an ordinary process of the

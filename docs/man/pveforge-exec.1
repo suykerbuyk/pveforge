@@ -21,8 +21,8 @@ PVEFORGE_PVE_AUTHORIZATION=PVEAPIToken=<token id>=<secret>
 
 .PP
 That is the value of the Authorization header PVE's API takes.
-PVEFORGE_ROSTER_PASSPHRASE and PVEFORGE_PVE_PASSWORD are removed from
-the command's environment; everything else passes through. The command's
+PVEFORGE_ROSTER_PASSPHRASE, PVEFORGE_ROSTER_PASSPHRASE_COMMAND and PVEFORGE_PVE_PASSWORD
+are removed from the command's environment; everything else passes through. The command's
 exit status is its own. Nothing is written to disk and no host is contacted.
 One line on stderr names the token id, the target and the command, never the
 secret.

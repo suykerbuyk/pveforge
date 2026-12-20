@@ -1105,7 +1105,7 @@ func TestVMDestroy_ExitStatusesAreDistinct(t *testing.T) {
 // in-process budget test.
 func mustRoutedClient(t *testing.T, e *dEnv) *pve.RoutedClient {
 	t.Helper()
-	pass, err := roster.ResolvePassphraseContext(t.Context())
+	pass, err := roster.ResolvePassphraseContext(t.Context(), e.roster)
 	if err != nil {
 		t.Fatal(err)
 	}

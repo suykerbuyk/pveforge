@@ -40,7 +40,8 @@ func newRosterImportTokenCmd() *cobra.Command {
 The secret is read from stdin, which must NOT be a terminal: pipe it from
 wherever the token was minted. There is no flag or environment variable for
 it. The roster passphrase therefore cannot be prompted for either: set
-` + roster.PassphraseEnvVar + `.
+` + roster.PassphraseEnvVar + `, or ` + roster.PassphraseCommandEnvVar + ` to a helper
+that prints it (the helper runs with stdin closed, so it cannot read the token).
 
 Before anything is written, PVE is asked, as the token, what it can do, and
 that must be exactly the --grant scopes (the validation bootstrap runs). A
@@ -107,7 +108,7 @@ An imported target holds a token but no SSH key, so a later plain
 			// The passphrase before the secret: with stdin piped it can
 			// only come from the environment, and a missing one must not
 			// cost the piped secret.
-			rawPassphrase, err := promptRosterPassphrase(cmd.Context())
+			rawPassphrase, err := promptRosterPassphrase(cmd.Context(), rosterPath)
 			if err != nil {
 				return dispatch.Refuse(cmd.Context(), err)
 			}

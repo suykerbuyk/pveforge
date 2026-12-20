@@ -83,6 +83,14 @@ commit. Everything below is relative to that source distribution (up to commit
 
 ### Added
 
+- **`PVEFORGE_ROSTER_PASSPHRASE_COMMAND`**: a per-roster passphrase source. One
+  absolute path to an executable, run with the roster's canonical path as its
+  only argument (stdin closed, stderr discarded, 30 s, allow-listed
+  environment, its own session with no controlling terminal, so it must be
+  non-interactive); it prints the passphrase. Used when
+  `PVEFORGE_ROSTER_PASSPHRASE` is not set, ahead of the prompt; a failing helper
+  is a refusal, never a prompt. Removed from `exec`'s command's environment.
+  Additive in `schema diff`; no exit status changes.
 - **`pveforge network dhcp ensure <target> <iface>`** (mutating): brings one
   interface of a node to `inet dhcp` with its hostname sent, as root over SSH,
   and proves it by reading the node back. It backs up the interfaces and hosts

@@ -376,6 +376,7 @@ func TestCheckRekey(t *testing.T) {
 // and counts the reads.
 func withPrompts(t *testing.T, terminal bool, entries ...string) *int {
 	t.Helper()
+	t.Setenv(PassphraseCommandEnvVar, "") // hermetic: a helper set in the operator's shell is not a source here
 	reads := 0
 	withTermSeams(t, func(int) ([]byte, error) {
 		if reads >= len(entries) {

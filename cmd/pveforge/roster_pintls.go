@@ -68,7 +68,7 @@ the target's bootstrap lock.`,
 			if err := bootstrap.CheckPinTLS(popts); err != nil {
 				return dispatch.Refuse(cmd.Context(), err)
 			}
-			rawPassphrase, err := promptRosterPassphrase(cmd.Context())
+			rawPassphrase, err := promptRosterPassphrase(cmd.Context(), rosterPath)
 			if err != nil {
 				return dispatch.Refuse(cmd.Context(), err)
 			}

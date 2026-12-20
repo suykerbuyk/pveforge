@@ -164,7 +164,7 @@ func rekeySecrets(data []byte, current *Roster, old, next string) ([]byte, Rekey
 	case total == 0:
 		return nil, RekeyResult{}, ErrNothingToRekey
 	case len(secrets) == 0 && len(unreadable) == 0:
-		return nil, RekeyResult{}, fmt.Errorf("%w: it opens none of the roster's %d secret(s); check %s (nothing was changed)", ErrWrongPassphrase, total, PassphraseEnvVar)
+		return nil, RekeyResult{}, fmt.Errorf("%w: it opens none of the roster's %d secret(s); check the roster passphrase source (nothing was changed)", ErrWrongPassphrase, total)
 	case len(secrets) == 0:
 		return nil, RekeyResult{}, fmt.Errorf("%w: the roster holds %d secret(s) and this pveforge can open none of them (nothing was changed): %s", ErrNoReadableSecret, total, strings.Join(unreadable, "; "))
 	case len(wrong)+len(unreadable) > 0:

@@ -315,7 +315,7 @@ func refusedWith(t *testing.T, r execRun, stderrHas string, wantCode int) {
 func TestExec_X4_WrongPassphrase(t *testing.T) {
 	f := newExecFixture(t)
 	r := f.runExec(t, "/nonexistent", []string{roster.PassphraseEnvVar + "=wrong"}, f.probeArgs("qa-exp", "exit:0")...)
-	refusedBeforeHandover(t, r, roster.PassphraseEnvVar)
+	refusedBeforeHandover(t, r, "passphrase source")
 }
 
 // X5: a target with no token, or no such target, is refused.

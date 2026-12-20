@@ -302,9 +302,8 @@ func TestInterrupt_AfterTheWriteSucceeded(t *testing.T) {
 // is still what the two call sites use.
 func TestPromptCallSitesUseTheContext(t *testing.T) {
 	const rosterPkg = "github.com/suykerbuyk/pveforge/internal/roster"
-	plain := sourceguard.Target{ImportPath: rosterPkg, Name: "ResolvePassphrase"}
 	withCtx := sourceguard.Target{ImportPath: rosterPkg, Name: "ResolvePassphraseContext"}
-	res, err := sourceguard.NonTestReferences(sourceguard.Scope{Root: "."}, []sourceguard.Target{plain, withCtx})
+	res, err := sourceguard.NonTestReferences(sourceguard.Scope{Root: "."}, []sourceguard.Target{withCtx})
 	if err != nil {
 		t.Fatalf("NonTestReferences: %v", err)
 	}
@@ -312,8 +311,6 @@ func TestPromptCallSitesUseTheContext(t *testing.T) {
 	for _, refs := range res.Refs {
 		for _, r := range refs {
 			switch r.Target {
-			case plain:
-				t.Errorf("%s: resolve the passphrase with ResolvePassphraseContext(cmd.Context()), so a signal ends the prompt", r)
 			case withCtx:
 				uses++
 			}

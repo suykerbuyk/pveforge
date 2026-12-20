@@ -220,8 +220,8 @@ func (p Passphrase) prove(r *Roster, targetID string) error {
 			return nil
 		}
 		if errors.Is(err, age.ErrIncorrectIdentity) {
-			return fmt.Errorf("%w: it does not open the %s of target %s, which the roster already holds; check %s (nothing was changed)",
-				ErrWrongPassphrase, s.what, s.target, PassphraseEnvVar)
+			return fmt.Errorf("%w: it does not open the %s of target %s, which the roster already holds; check the roster passphrase source (nothing was changed)",
+				ErrWrongPassphrase, s.what, s.target)
 		}
 		unreadable = append(unreadable, fmt.Sprintf("the %s of target %s: %v", s.what, s.target, err))
 	}

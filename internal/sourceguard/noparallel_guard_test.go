@@ -35,7 +35,7 @@ import (
 var noParallel = []struct{ pkg, why string }{
 	{"cmd/pveforge", "netguard's recorder, installed by TestMain, scopes ExpectViolation by wall-clock nesting; roster's scrypt work-factor override; the command seams (newBootstrapTransport, newBootstrapValidator, importStdin, importStdinIsTerminal, notifySignals, stopSignals, execHarden, execDecrypt, execve, rekeyOldPassphrase, rekeyNewPassphrase, bootstrapPassphrase, promptRosterPassphrase, promptPVEPassword); pve.SetSSHPortForIntegrationTests; os.Stdin"},
 	{"internal/bootstrap", "roster's scrypt work-factor override (a test at a lowered factor must not overlap one asserting production's 18); postMintRetryDelay, cleanupTimeout and the writeTokenAuthFn / writeSSHAuthFn / dryRunTokenWrite / persistTargetMetaFn seams; netguard"},
-	{"internal/roster", "the scrypt work-factor override itself (SetScryptWorkFactorForTests); the terminal seams readPassword, getTermState, restoreTermFn and stdinIsTerminal; dryRunCompose; subtableSpliceFn; rekeyWriteFn, rekeyComposed, rekeyLockTimeout and rekeyApplyEdits"},
+	{"internal/roster", "the scrypt work-factor override itself (SetScryptWorkFactorForTests); the terminal seams readPassword, getTermState, restoreTermFn and stdinIsTerminal; dryRunCompose; subtableSpliceFn; rekeyWriteFn, rekeyComposed, rekeyLockTimeout and rekeyApplyEdits; the passphrase helper's passphraseCommandTimeout, passphraseBeforeSelect and passphraseCommandObserver seams, and os.Stdin and os.Stderr, which its tests swap"},
 	{"internal/pve", "netguard's recorder; SetTaskTimingsForTests and the task and agent-exec poll defaults; the waitForAgentExec seam; SetSSHPortForIntegrationTests"},
 	{"internal/idempotent", "netguard's recorder; pve.SetTaskTimingsForTests"},
 	{"internal/sshexec", "netguard's recorder; SetDialGuardForTests; os.Stdin"},
@@ -47,6 +47,7 @@ var noParallel = []struct{ pkg, why string }{
 	{"internal/harnesssecrets", "the execve, isTerminal and readSecret seams; t.Setenv"},
 	{"cmd/pveforge-harness-secrets", "t.Setenv, and child processes whose HOME and TMPDIR each test points at its own directory"},
 	{"cmd/pveforge-harness-accept", "the process's signal handlers: a test sends itself SIGTERM, which run catches"},
+	{"cmd/pveforge-harness-capture", "os.Args, which the one test of run() sets, and the process-global flag set run() parses (it can be parsed once per process); t.Setenv"},
 }
 
 // parallelAllowed lists the packages whose tests touch no process-global
@@ -66,7 +67,6 @@ var parallelAllowed = []struct{ pkg, why string }{
 	{"internal/harness/outer", "pure screen/guard/storage functions over their inputs; the leftover bound is now a per-call parameter (no package-global seam)"},
 	{"internal/harness/reset", "driver tests over a scripted fake PVE and an injected clock/accept; each uses its own per-test HOME; no process-global or shared-path state"},
 	{"internal/harness/build", "driver + screen tests over a scripted fake PVE and injected clock/keyscan/dial/getent seams; each uses its own per-test HOME; no process-global or shared-path state"},
-	{"cmd/pveforge-harness-capture", "pure helper tests (amutRequested and the UPID-spelling checks) over their string inputs; no process-global or shared-path state"},
 }
 
 // TestTestFacts_Calibration: the walker finds what it must — a t.Parallel

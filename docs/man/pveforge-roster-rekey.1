@@ -16,8 +16,9 @@ encrypted again under a new one. Nothing is contacted: no node, no token on
 PVE. Only the roster file changes.
 
 .PP
-The current passphrase comes from PVEFORGE_ROSTER_PASSPHRASE or a prompt, and
-must open EVERY secret in the roster, or nothing is written. The new one is
+The current passphrase comes from PVEFORGE_ROSTER_PASSPHRASE, else the helper
+named by PVEFORGE_ROSTER_PASSPHRASE_COMMAND (run once, with this roster's path),
+else a prompt, and must open EVERY secret in the roster, or nothing is written. The new one is
 read from a terminal only (never an environment variable or a pipe), twice,
 and must differ from the current one.
 

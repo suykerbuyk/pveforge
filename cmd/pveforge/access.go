@@ -117,7 +117,7 @@ func openRootAccessAndRESTRefusing(cmd *cobra.Command, targetID string, noSSHKey
 		}
 		pin = t.SSH.HostKeyFingerprint
 	}
-	pass, err := roster.ResolvePassphraseContext(cmd.Context())
+	pass, err := roster.ResolvePassphraseContext(cmd.Context(), rosterPath)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}

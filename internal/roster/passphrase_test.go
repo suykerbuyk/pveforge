@@ -105,7 +105,7 @@ func TestProvePassphrase_WrongPassphrase(t *testing.T) {
 	if !errors.Is(err, ErrWrongPassphrase) {
 		t.Fatalf("err = %v, want ErrWrongPassphrase", err)
 	}
-	for _, want := range []string{"token secret of target b", PassphraseEnvVar} {
+	for _, want := range []string{"token secret of target b", "passphrase source"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("err %q does not name %q", err, want)
 		}

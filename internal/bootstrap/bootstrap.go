@@ -1773,7 +1773,7 @@ func Import(ctx context.Context, opts ImportOptions, api APIValidator) (_ *Resul
 		// passphrase, "replace" would overwrite the only roster copy of a
 		// live token's secret. Bootstrap refuses the same state the same way.
 		if held.DecryptErr != nil {
-			return nil, dispatch.Refuse(ctx, fmt.Errorf("import token %s: %w: the roster holds %s; check the roster passphrase (%s) — nothing was validated or written, and --replace cannot override this", opts.TargetID, ErrTokenUndecryptable, kvjson.QuoteValue(held.ID), roster.PassphraseEnvVar))
+			return nil, dispatch.Refuse(ctx, fmt.Errorf("import token %s: %w: the roster holds %s; check the roster passphrase source — nothing was validated or written, and --replace cannot override this", opts.TargetID, ErrTokenUndecryptable, kvjson.QuoteValue(held.ID)))
 		}
 		if err := dryRunTokenWrite(opts.RosterPath, opts.TargetID); err != nil {
 			return nil, dispatch.Refuse(ctx, fmt.Errorf("import token %s: the roster would refuse the write, so nothing was validated or written: %w", opts.TargetID, err))
