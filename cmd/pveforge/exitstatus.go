@@ -109,34 +109,42 @@ const (
 	stateChildStatus        = "child_status"
 )
 
+// passphraseRefusal is the refusal every write verb that reaches the shared
+// constructors (resolveRoutedClient, openRootAccessAndRESTRefusing) makes
+// before anything is written, by refuseIfWrite: the roster passphrase cannot
+// be obtained, or does not open the roster. The five verbs that prove the
+// passphrase themselves (bootstrap, exec, roster import-token, roster pin-tls,
+// roster rekey) refuse it at their own site and keep their own wording.
+const passphraseRefusal = "the roster passphrase source failing (none set and no terminal, or the helper failing) or a wrong roster passphrase"
+
 // verbExits is keyed by the command path without the root ("vm create").
 var verbExits = map[string]verbExit{
 	"api post":   apiExit,
 	"api put":    apiExit,
 	"api delete": apiExit,
 
-	"vm destroy":             {Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the first stop or destroy POST", Refusals: []string{"visibility probe and in-flight determination", "--yes not given"}, Waits: []string{"the destroy task wait", "the stop task wait"}},
-	"vm create":              {Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the create POST (after Preflight)", Refusals: []string{"exists with a different config", "vmid taken", "missing storage"}, Waits: []string{"the create/clone task wait", "the --unique-tag wait"}},
-	"vm set":                 {Exits: []int{4}, WriteKind: "rest|ssh", Gate: "the config PUT (or the root qm set)", Refusals: []string{"Validate refusals (a field both set and deleted, a duplicate delete) and a lock-wait timeout, before the write"}, Residual: "allow-list and digest refusals raised inside the write are exit 1 (the gate is already open there); a lost PUT response is exit 1: not proof that nothing changed"},
+	"vm destroy":             {Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the first stop or destroy POST", Refusals: []string{passphraseRefusal, "visibility probe and in-flight determination", "--yes not given"}, Waits: []string{"the destroy task wait", "the stop task wait"}},
+	"vm create":              {Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the create POST (after Preflight)", Refusals: []string{passphraseRefusal, "exists with a different config", "vmid taken", "missing storage"}, Waits: []string{"the create/clone task wait", "the --unique-tag wait"}},
+	"vm set":                 {Exits: []int{4}, WriteKind: "rest|ssh", Gate: "the config PUT (or the root qm set)", Refusals: []string{passphraseRefusal, "Validate refusals (a field both set and deleted, a duplicate delete) and a lock-wait timeout, before the write"}, Residual: "allow-list and digest refusals raised inside the write are exit 1 (the gate is already open there); a lost PUT response is exit 1: not proof that nothing changed"},
 	"vm snapshot create":     snapshotExit,
 	"vm snapshot delete":     snapshotExit,
 	"vm snapshot rollback":   snapshotExit,
 	"network bridge create":  networkExit,
 	"network bridge destroy": networkExit,
 	"network set":            networkExit,
-	"network dhcp ensure": {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first root-SSH write (the backup directory)", Refusals: []string{"the plan pass: shape, client, hook, state, ring, budget and pending-revert refusals", "declined or no terminal"},
+	"network dhcp ensure": {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first root-SSH write (the backup directory)", Refusals: []string{passphraseRefusal, "the plan pass: shape, client, hook, state, ring, budget and pending-revert refusals", "declined or no terminal"},
 		Waits: []string{"a root-SSH write that timed out", "a reload whose read-back could not be obtained", "a commit or final read-back that could not be completed"}},
 
-	"storage create":      {Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the create POST", Refusals: []string{"a differing definition", "shared-storage and quorum refusals"}, Waits: []string{"the create task wait"}},
-	"storage set-content": {Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the PUT", Refusals: []string{"refusals before the PUT"}, Waits: []string{"the update task wait"}},
-	"storage alloc":       {Exits: []int{4}, WriteKind: "rest", Gate: "the allocate POST", Refusals: []string{"shape, size and differing-volume refusals before the POST"}, Residual: "synchronous: a lost response is exit 1, not proof that nothing changed"},
-	"storage free-orphans": {Exits: []int{3, 4}, WriteKind: "rest+task+ssh", Gate: "the first DELETE", Refusals: []string{"non-quorate and shared-storage refusals"},
+	"storage create":      {Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the create POST", Refusals: []string{passphraseRefusal, "a differing definition", "shared-storage and quorum refusals"}, Waits: []string{"the create task wait"}},
+	"storage set-content": {Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the PUT", Refusals: []string{passphraseRefusal, "refusals before the PUT"}, Waits: []string{"the update task wait"}},
+	"storage alloc":       {Exits: []int{4}, WriteKind: "rest", Gate: "the allocate POST", Refusals: []string{passphraseRefusal, "shape, size and differing-volume refusals before the POST"}, Residual: "synchronous: a lost response is exit 1, not proof that nothing changed"},
+	"storage free-orphans": {Exits: []int{3, 4}, WriteKind: "rest+task+ssh", Gate: "the first DELETE", Refusals: []string{passphraseRefusal, "non-quorate and shared-storage refusals"},
 		Waits: []string{"the DELETE task wait"}},
 
-	"acl enable-vm-destroy": {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first pveum write", Refusals: []string{"the dry-pass refusals", "declined or no terminal", "role conflict, not a VM-admin token, would not converge, plan changed"}, Waits: []string{"a root-SSH write that timed out"}},
-	"acl grant":             {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first pveum write", Refusals: []string{"self grant", "escalating role without the flag", "bad grant"}, Waits: []string{"a root-SSH write that timed out"}},
-	"user ensure":           {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first pveum write", Refusals: []string{"refusals before the write"}, Waits: []string{"a root-SSH write that timed out"}},
-	"group ensure":          {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first pveum write", Refusals: []string{"refusals before the write"}, Waits: []string{"a root-SSH write that timed out"}},
+	"acl enable-vm-destroy": {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first pveum write", Refusals: []string{passphraseRefusal, "the dry-pass refusals", "declined or no terminal", "role conflict, not a VM-admin token, would not converge, plan changed"}, Waits: []string{"a root-SSH write that timed out"}},
+	"acl grant":             {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first pveum write", Refusals: []string{passphraseRefusal, "self grant", "escalating role without the flag", "bad grant"}, Waits: []string{"a root-SSH write that timed out"}},
+	"user ensure":           {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first pveum write", Refusals: []string{passphraseRefusal, "refusals before the write"}, Waits: []string{"a root-SSH write that timed out"}},
+	"group ensure":          {Exits: []int{3, 4}, WriteKind: "ssh", Gate: "the first pveum write", Refusals: []string{passphraseRefusal, "refusals before the write"}, Waits: []string{"a root-SSH write that timed out"}},
 
 	"bootstrap": {Exits: []int{3, 4}, WriteKind: "ssh+rest+roster", Gate: "the earliest of the key install, a roster write, or a token command",
 		Refusals: []string{"option and --grant validation", "host-key checks before a password is sent", "refusals raised while the gate is still closed"},
@@ -164,14 +172,14 @@ var verbExits = map[string]verbExit{
 
 var (
 	apiExit = verbExit{Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the non-GET request", State: stateUnobservedDispatch,
-		Refusals: []string{"the /access write refusal", "an unmatched path without --unsafe-no-lock"},
+		Refusals: []string{passphraseRefusal, "the /access write refusal", "an unmatched path without --unsafe-no-lock"},
 		Waits:    []string{"a task wait after a returned UPID"},
 		Residual: "a response with no UPID is an ordinary success (exit 0); an undecodable body and a lost response are exit 1, not proof that nothing changed; --no-wait with a UPID exits 0 (unobserved_dispatch)"}
 	snapshotExit = verbExit{Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the snapshot POST or DELETE",
-		Refusals: []string{"an existing or reserved snapshot name", "the in-flight guard"}, Waits: []string{"the snapshot task wait"}}
+		Refusals: []string{passphraseRefusal, "an existing or reserved snapshot name", "the in-flight guard"}, Waits: []string{"the snapshot task wait"}}
 	networkExit = verbExit{Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the STAGE request, not the commit",
-		Refusals: []string{"before the stage only: type mismatch, validation, a missing management bridge"}, Waits: []string{"the apply or commit task wait"},
+		Refusals: []string{passphraseRefusal, "before the stage only: type mismatch, validation, a missing management bridge"}, Waits: []string{"the apply or commit task wait"},
 		Residual: "everything after the stage is exit 1; a lost stage response is exit 1, not proof that nothing changed"}
 	harnessExit = verbExit{Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the first create, shutdown, snapshot or POST request",
-		Refusals: []string{"preflight and Guard refusals before the first request"}, Waits: []string{"a task wait after the first request"}}
+		Refusals: []string{passphraseRefusal, "preflight and Guard refusals before the first request"}, Waits: []string{"a task wait after the first request"}}
 )

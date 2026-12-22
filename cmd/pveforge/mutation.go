@@ -1,6 +1,10 @@
 package main
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/spf13/cobra"
+
+	"github.com/suykerbuyk/pveforge/internal/dispatch"
+)
 
 // mutationAnnotationKey is the cobra Command.Annotations key pveforge's
 // own mutation tier is recorded under (see markSafe/markMutating/
@@ -44,4 +48,21 @@ func setMutation(cmd *cobra.Command, level string) {
 		cmd.Annotations = map[string]string{}
 	}
 	cmd.Annotations[mutationAnnotationKey] = level
+}
+
+// refuseIfWrite marks err a refusal when the command running is not a safe
+// (read-only) one: the roster passphrase could not be obtained, or does not
+// open the roster, and that is settled before anything is written, so a write
+// verb exits 4. The tier is the one `schema` reports; a command with no tier
+// counts as a write verb (the rule commandTree() uses), so a verb that forgets
+// its annotation fails closed. dispatch.Refuse marks only while the run's
+// write gate is closed, so this can never claim "nothing was written" after a
+// write; a nil err stays nil, and a safe verb's error is returned as it is.
+// It is the one marking idiom for the passphrase: the two shared constructors
+// (resolveRoutedClient, openRootAccessAndRESTRefusing) call it.
+func refuseIfWrite(cmd *cobra.Command, err error) error {
+	if err == nil || cmd.Annotations[mutationAnnotationKey] == mutationSafe {
+		return err
+	}
+	return dispatch.Refuse(cmd.Context(), err)
 }

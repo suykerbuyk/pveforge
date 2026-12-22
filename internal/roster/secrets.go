@@ -188,22 +188,71 @@ func EncryptString(plaintext []byte, passphrase string) (string, error) {
 	return buf.String(), nil
 }
 
-// DecryptString reverses EncryptString.
+// DecryptOutcome is what one DecryptString call came to, as the test
+// observer sees it.
+type DecryptOutcome string
+
+const (
+	// DecryptOK: the secret opened.
+	DecryptOK DecryptOutcome = "ok"
+	// DecryptRejected: age answered age.ErrIncorrectIdentity, so the
+	// passphrase does not open this secret (ErrWrongPassphrase).
+	DecryptRejected DecryptOutcome = "rejected"
+	// DecryptFailed: any other failure (a corrupt or truncated secret, an
+	// empty passphrase): NOT a wrong passphrase.
+	DecryptFailed DecryptOutcome = "failed"
+)
+
+// decryptObserver, when set, is called once per DecryptString with the
+// ciphertext it was given and what became of it. The cmd tests use it to prove
+// a verb REACHED the decrypt of its own target (a refusal that printed the
+// same words earlier fires it zero times).
+var decryptObserver func(armored string, outcome DecryptOutcome)
+
+// SetDecryptObserverForTests installs fn as the observer and returns the
+// function that restores the previous one; the same idiom as
+// SetPassphraseCommandObserverForTests. Nothing in production calls it.
+func SetDecryptObserverForTests(fn func(armored string, outcome DecryptOutcome)) (restore func()) {
+	orig := decryptObserver
+	decryptObserver = fn
+	return func() { decryptObserver = orig }
+}
+
+// DecryptString reverses EncryptString. A passphrase that does not open the
+// secret is ErrWrongPassphrase, and ONLY that: age's own verdict
+// age.ErrIncorrectIdentity is the one the error is typed on, so a truncated,
+// garbled or empty secret, an empty passphrase and a corrupt payload keep
+// their plain errors. Both stay reachable (errors.Is finds ErrWrongPassphrase
+// and age.ErrIncorrectIdentity). Known limit of age, not of this code: a
+// corrupted wrapped-key line of the scrypt stanza, and a valid ciphertext
+// sealed for another recipient type, are indistinguishable from a wrong
+// passphrase.
 func DecryptString(armored string, passphrase string) ([]byte, error) {
+	out, outcome, err := decryptString(armored, passphrase)
+	if decryptObserver != nil {
+		decryptObserver(armored, outcome)
+	}
+	return out, err
+}
+
+func decryptString(armored string, passphrase string) ([]byte, DecryptOutcome, error) {
 	identity, err := age.NewScryptIdentity(passphrase)
 	if err != nil {
-		return nil, fmt.Errorf("build scrypt identity: %w", err)
+		return nil, DecryptFailed, fmt.Errorf("build scrypt identity: %w", err)
 	}
 	ar := armor.NewReader(strings.NewReader(armored))
 	r, err := age.Decrypt(ar, identity)
+	if errors.Is(err, age.ErrIncorrectIdentity) {
+		return nil, DecryptRejected, fmt.Errorf("decrypt: %w: %w", ErrWrongPassphrase, err)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("decrypt: %w", err)
+		return nil, DecryptFailed, fmt.Errorf("decrypt: %w", err)
 	}
 	out, err := io.ReadAll(r)
 	if err != nil {
-		return nil, fmt.Errorf("read decrypted plaintext: %w", err)
+		return nil, DecryptFailed, fmt.Errorf("read decrypted plaintext: %w", err)
 	}
-	return out, nil
+	return out, DecryptOK, nil
 }
 
 // ResolvePassphraseContext resolves the passphrase of the roster at path:
@@ -377,7 +426,7 @@ func (t *Target) TokenSecret(passphrase string) ([]byte, error) {
 		return nil, fmt.Errorf("target %q holds no API token", t.ID)
 	}
 	pt, err := DecryptString(t.Token.SecretEnc, passphrase)
-	if errors.Is(err, age.ErrIncorrectIdentity) {
+	if errors.Is(err, ErrWrongPassphrase) {
 		return nil, fmt.Errorf("%w: it does not open the token secret of target %s; check the roster passphrase source", ErrWrongPassphrase, t.ID)
 	}
 	if err != nil {

@@ -178,7 +178,7 @@ func TestExitRegistry_READMEStatesTheContract(t *testing.T) {
 		"exit 4 is decided by whether the run had already sent a change",
 		"Local bookkeeping is explicitly NOT a change",
 		"`<roster>.lock` and `<roster>.locks/`", "the harness evidence directories and files", "the harness ledger", "`harness-state/`",
-		"`unobserved_dispatch`", "`child_status`", "NOT proof that nothing changed", "`vm set` is exit 4 only for its Validate refusals", "an allow-list or digest refusal raised inside the write is exit 1",
+		"`unobserved_dispatch`", "`child_status`", "NOT proof that nothing changed", "`vm set` is exit 4 for its Validate refusals", "and a roster passphrase that cannot be obtained or does not open the roster", "an allow-list or digest refusal raised inside the write is exit 1",
 	} {
 		if !strings.Contains(doc, w) {
 			t.Errorf("README lacks %q", w)

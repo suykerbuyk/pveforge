@@ -595,6 +595,9 @@ command tree (`make man`) and held to it byte for byte
   `acl enable-vm-destroy` among them; `acl enable-vm-destroy` exits 1, not 4, when the grant was written
   or already in place and the vm-destroy verdict is not ready); 130 interrupted
   by SIGINT, 143 by SIGTERM, which win over 3 and 4. Asking for help exits 0.
+  A roster passphrase that cannot be obtained (no source and no terminal, or a
+  helper that fails) or that does not open the roster is a refusal too: exit 4
+  on every command that writes, 1 on a read command.
   **The invariant: exit 4 never follows a mutation.** A mutation is state on a
   PVE host (a REST request other than GET or HEAD that leaves the process, a
   root-SSH write, an SSH key install or removal) or a write to the roster file.

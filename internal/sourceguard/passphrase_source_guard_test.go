@@ -30,6 +30,7 @@ func passphraseTargets() []Target {
 		{Name: "rekeyOldPassphrase"},
 		{Name: "promptRosterPassphrase"},
 		{Name: "bootstrapPassphrase"},
+		{Name: "execDecrypt"},                                 // exec's seam over (*roster.Target).TokenSecret: the decrypt behind its refusal
 		{ImportPath: rosterImport, Name: "ResolvePassphrase"}, // removed: a pathless resolver cannot honour a per-roster source
 	}
 }
@@ -39,6 +40,8 @@ func passphraseTargets() []Target {
 var passphraseSites = map[string]int{
 	"cmd/pveforge/target.go|resolveRoutedClient|ResolvePassphraseContext":           1, // 1 resolveRoutedClient
 	"cmd/pveforge/exec.go|newExecCmd|ResolvePassphraseContext":                      1, // 2 exec
+	"cmd/pveforge/exec.go|<package level>|execDecrypt":                              1, // the seam over TokenSecret
+	"cmd/pveforge/exec.go|newExecCmd|execDecrypt":                                   1,
 	"cmd/pveforge/access.go|openRootAccessAndRESTRefusing|ResolvePassphraseContext": 1, // 3 access
 	"cmd/pveforge/roster_rekey.go|<package level>|ResolvePassphraseContext":         1, // seam rekeyOldPassphrase
 	"cmd/pveforge/roster_rekey.go|<package level>|rekeyOldPassphrase":               1,
@@ -103,25 +106,86 @@ func TestPassphraseHelper_OneSpawnSite(t *testing.T) {
 	}
 }
 
-// The two test-only seams of the passphrase helper live in production source
-// (a package var the tests lower, an exported setter), so nothing outside
-// internal/roster/passphrase_command.go may mention them: the setter has no
-// caller, and the hook var is only the definition plus its one call.
-const seamFile = "internal/roster/passphrase_command.go"
+// The test-only seams of the passphrase path live in production source (a
+// package var the tests lower, an exported setter), in TWO files, so nothing
+// outside them may mention any: the setters have no caller, and each hook var
+// is only its definition, its setter and its one use. A file-wide allowance
+// cannot see a WRAPPER or an ALIAS added inside an allowed file (a production
+// func that calls the setter, `var W = SetX`), which an external caller would
+// then reach through a name the guard never looked for: that is the evasion
+// this guard was shown to have (task pveforge-passphrase-seam-guard-alias-
+// evasion). So the references INSIDE the allowed files are held to an EXACT
+// inventory keyed file|function|symbol, and any reference the inventory does
+// not list, in a new function or at package level, is red.
+var seamFiles = []string{"internal/roster/passphrase_command.go", "internal/roster/secrets.go"}
 
 func seamTargets() []Target {
-	return []Target{
-		{ImportPath: rosterImport, Name: "SetPassphraseCommandObserverForTests"},
-		{Name: "SetPassphraseCommandObserverForTests"},
-		{ImportPath: rosterImport, Name: "passphraseBeforeSelect"},
-		{Name: "passphraseBeforeSelect"},
-		{Name: "passphraseCommandObserver"},
+	var ts []Target
+	for _, setter := range []string{
+		"SetPassphraseCommandObserverForTests",
+		"SetPassphraseSourceObserverForTests",
+		"SetPassphraseCommandTimeoutForTests",
+		"SetDecryptObserverForTests",
+	} {
+		ts = append(ts, Target{ImportPath: rosterImport, Name: setter}, Target{Name: setter})
 	}
+	return append(ts,
+		Target{ImportPath: rosterImport, Name: "passphraseBeforeSelect"},
+		Target{Name: "passphraseBeforeSelect"},
+		Target{Name: "passphraseCommandObserver"},
+		Target{Name: "passphraseSourceObserver"},
+		Target{Name: "decryptObserver"},
+	)
+}
+
+// seamSites is every reference to a seam, keyed file|function|symbol with its
+// exact count. All of them are in the two allowed files.
+var seamSites = map[string]int{
+	"internal/roster/passphrase_command.go|<package level>|passphraseBeforeSelect":                                    1,
+	"internal/roster/passphrase_command.go|<package level>|passphraseCommandObserver":                                 1,
+	"internal/roster/passphrase_command.go|<package level>|passphraseSourceObserver":                                  1,
+	"internal/roster/passphrase_command.go|runPassphraseCommand|passphraseBeforeSelect":                               1,
+	"internal/roster/passphrase_command.go|runPassphraseCommand|passphraseCommandObserver":                            1,
+	"internal/roster/passphrase_command.go|resolveFromSources|passphraseSourceObserver":                               2,
+	"internal/roster/passphrase_command.go|SetPassphraseCommandObserverForTests|passphraseCommandObserver":            3,
+	"internal/roster/passphrase_command.go|SetPassphraseCommandObserverForTests|SetPassphraseCommandObserverForTests": 1,
+	"internal/roster/passphrase_command.go|SetPassphraseCommandTimeoutForTests|SetPassphraseCommandTimeoutForTests":   1,
+	"internal/roster/passphrase_command.go|SetPassphraseSourceObserverForTests|passphraseSourceObserver":              3,
+	"internal/roster/passphrase_command.go|SetPassphraseSourceObserverForTests|SetPassphraseSourceObserverForTests":   1,
+	"internal/roster/secrets.go|<package level>|decryptObserver":                                                      1,
+	"internal/roster/secrets.go|DecryptString|decryptObserver":                                                        2,
+	"internal/roster/secrets.go|SetDecryptObserverForTests|decryptObserver":                                           3,
+	"internal/roster/secrets.go|SetDecryptObserverForTests|SetDecryptObserverForTests":                                1,
+}
+
+// seamDiffs compares every found reference with the inventory. A reference the
+// inventory lacks (a new wrapper, an alias, a second use) and a listed one that
+// is gone (the guard stopped looking) are both reported.
+func seamDiffs(res Result, want map[string]int) []string {
+	got := map[string]int{}
+	for _, refs := range res.Refs {
+		for _, r := range refs {
+			got[fmt.Sprintf("%s|%s|%s", r.File, funcLabel(r.Func), r.Target.Name)]++
+		}
+	}
+	var diffs []string
+	for k, n := range got {
+		if want[k] != n {
+			diffs = append(diffs, fmt.Sprintf("  %s: found %d, want %d", k, n, want[k]))
+		}
+	}
+	for k, n := range want {
+		if got[k] == 0 {
+			diffs = append(diffs, fmt.Sprintf("  %s: not found, want %d (the guard is not looking at the site)", k, n))
+		}
+	}
+	sort.Strings(diffs)
+	return diffs
 }
 
 func seamViolations(t *testing.T, root string) (Result, []Ref) {
 	t.Helper()
-	res, err := NonTestReferences(Scope{Root: root, AllowFiles: []string{seamFile}}, seamTargets())
+	res, err := NonTestReferences(Scope{Root: root, AllowFiles: seamFiles}, seamTargets())
 	if err != nil {
 		t.Fatalf("NonTestReferences: %v", err)
 	}
@@ -133,41 +197,78 @@ func TestPassphraseSeams_NoNonTestReferences(t *testing.T) {
 	for _, r := range bad {
 		t.Errorf("a test-only passphrase seam is referenced from production code: %s", r)
 	}
+	if diffs := seamDiffs(res, seamSites); len(diffs) > 0 {
+		t.Errorf("the references to the test-only seams, inside the allowed files too, differ from the inventory (a new wrapper or alias of a seam?):\n%s", strings.Join(diffs, "\n"))
+	}
 	// Not vacuous: the walk reached the module's far corners and still sees
-	// the allowed definition site's references.
-	if len(res.Parsed) < 100 || !res.Reached(seamFile) || !res.Reached("cmd/pveforge/main.go") {
-		t.Errorf("the walk parsed %d files (reached %s: %v): it is not looking at the module", len(res.Parsed), seamFile, res.Reached(seamFile))
-	}
-	allowed := 0
-	for _, refs := range res.Refs {
-		for _, r := range refs {
-			if r.Allowed && r.File == seamFile {
-				allowed++
-			}
-		}
-	}
-	if allowed < 5 {
-		t.Errorf("only %d allowed references at the definition site, want at least 5 (declarations and the runner's uses)", allowed)
+	// the allowed definition sites' references.
+	if len(res.Parsed) < 100 || !res.Reached("internal/roster/passphrase_command.go") || !res.Reached("internal/roster/secrets.go") || !res.Reached("cmd/pveforge/main.go") {
+		t.Errorf("the walk parsed %d files: it is not looking at the module", len(res.Parsed))
 	}
 }
 
-// Live: a planted production reference, qualified or bare, is a violation.
+// Live: a planted production reference, qualified or bare, outside the allowed
+// files is a violation (and a call of a seam from another package).
 func TestPassphraseSeams_APlantedProductionReferenceIsRed(t *testing.T) {
 	for name, src := range map[string]string{
-		"setter.go": "package x\n\nimport \"github.com/suykerbuyk/pveforge/internal/roster\"\n\nfunc f() { roster.SetPassphraseCommandObserverForTests(nil) }\n",
-		"bare.go":   "package roster\n\nfunc g() { passphraseBeforeSelect() }\n",
+		"setter.go":  "package x\n\nimport \"github.com/suykerbuyk/pveforge/internal/roster\"\n\nfunc f() { roster.SetPassphraseCommandObserverForTests(nil) }\n",
+		"source.go":  "package x\n\nimport \"github.com/suykerbuyk/pveforge/internal/roster\"\n\nfunc f() { roster.SetPassphraseSourceObserverForTests(nil) }\n",
+		"decrypt.go": "package x\n\nimport r \"github.com/suykerbuyk/pveforge/internal/roster\"\n\nfunc f() { r.SetDecryptObserverForTests(nil) }\n",
+		"timeout.go": "package x\n\nimport \"github.com/suykerbuyk/pveforge/internal/roster\"\n\nfunc f() { roster.SetPassphraseCommandTimeoutForTests(0) }\n",
+		"bare.go":    "package roster\n\nfunc g() { passphraseBeforeSelect() }\n",
+		"hook.go":    "package roster\n\nfunc g() { decryptObserver = nil }\n",
 	} {
-		dir := t.TempDir()
-		// the allowed definition site must exist (the walker insists), with
-		// its own legitimate reference, which must stay allowed
-		allowedSrc := "package roster\n\nfunc SetPassphraseCommandObserverForTests() {}\n"
-		if err := os.MkdirAll(filepath.Join(dir, "internal/roster"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		writeFile(t, filepath.Join(dir, seamFile), allowedSrc, 0o600)
+		dir := seamFixture(t, "")
 		writeFile(t, filepath.Join(dir, name), src, 0o600)
 		if _, bad := seamViolations(t, dir); len(bad) != 1 {
 			t.Errorf("%s: %d violations, want 1", name, len(bad))
+		}
+	}
+}
+
+// seamFixture is a tree holding the two allowed files with ONE legitimate
+// reference each (the setter's own declaration), plus extra appended to the
+// first.
+func seamFixture(t *testing.T, extra string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "internal/roster"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, seamFiles[0]), "package roster\n\nfunc SetPassphraseSourceObserverForTests() {}\n"+extra, 0o600)
+	writeFile(t, filepath.Join(dir, seamFiles[1]), "package roster\n\nfunc SetDecryptObserverForTests() {}\n", 0o600)
+	return dir
+}
+
+// The evasion the first guard had: the allowed FILE is allowed, so a wrapper or
+// an alias declared INSIDE it, called from outside, was invisible. Each planted
+// form must differ from the inventory (RED), with the unplanted fixture as its
+// passing twin.
+func TestPassphraseSeams_AWrapperOrAliasInsideTheAllowedFileIsRed(t *testing.T) {
+	want := map[string]int{
+		seamFiles[0] + "|SetPassphraseSourceObserverForTests|SetPassphraseSourceObserverForTests": 1,
+		seamFiles[1] + "|SetDecryptObserverForTests|SetDecryptObserverForTests":                   1,
+	}
+	check := func(extra string) []string {
+		dir := seamFixture(t, extra)
+		res, bad := seamViolations(t, dir)
+		if len(bad) != 0 {
+			t.Fatalf("the allowed files must stay allowed, got violations %v", bad)
+		}
+		return seamDiffs(res, want)
+	}
+	if d := check(""); len(d) != 0 {
+		t.Fatalf("the passing twin is red: %v", d)
+	}
+	for name, extra := range map[string]string{
+		"exported wrapper":       "\nfunc Wrap() { SetPassphraseSourceObserverForTests() }\n",
+		"package-level alias":    "\nvar Alias = SetPassphraseSourceObserverForTests\n",
+		"wrapper of a hook var":  "\nfunc Poke() { passphraseSourceObserver = nil }\n",
+		"wrapper of the decrypt": "\nfunc Poke2() { SetDecryptObserverForTests() }\n",
+		"second hook use":        "\nfunc SetPassphraseSourceObserverForTests2() { passphraseCommandObserver = nil }\n",
+	} {
+		if d := check(extra); len(d) == 0 {
+			t.Errorf("%s: an alias or wrapper inside the allowed file went unseen", name)
 		}
 	}
 }

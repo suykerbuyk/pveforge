@@ -132,6 +132,12 @@ type Scope struct {
 	// deliberately: a directory prefix here would re-open the whole package
 	// to the thing being guarded against.
 	AllowFiles []string
+	// Flow fills Ref.Flow: for every ref, whether it is the callee of a call
+	// and what the code does with that call's error. It is the same walk, with
+	// the statement context kept; a guard that asks "is this error refused?"
+	// uses it rather than a second walker (a count of references cannot see
+	// what a caller does with the error).
+	Flow bool
 }
 
 // Ref is one reference to one Target.
@@ -159,6 +165,37 @@ type Ref struct {
 	Func string
 	// Allowed reports whether an AllowDir or AllowFile permitted this ref.
 	Allowed bool
+	// Flow is set only when Scope.Flow is true.
+	Flow Flow
+}
+
+// Flow is what the code around one ref does with the call it makes.
+//
+//	Call       the ref is the callee of a call expression (not a function VALUE:
+//	           `g := roster.F`, an argument, a package-level var)
+//	Assigned   the call is the only right-hand side of an assignment or
+//	           definition with at least two left-hand sides
+//	ErrVar     the last left-hand side, when it is a non-blank identifier
+//	ErrInArgs  ErrVar is also mentioned in the call's own arguments
+//	NextIfErr  the very next statement of the same list is `if <ErrVar> != nil
+//	           { ... }` with no init statement and no else
+//	Refusers   the callees (as written, "dispatch.Refuse", "refuseIfWrite")
+//	           that appear inside a direct `return` of that if's body, whose
+//	           LAST argument is exactly the identifier ErrVar. A refuser whose
+//	           result is discarded, or applied to another variable, is not listed
+type Flow struct {
+	Call      bool
+	Assigned  bool
+	ErrVar    string
+	ErrInArgs bool
+	NextIfErr bool
+	Refusers  []string
+	// TypedRefuser is "refuseIfWrite" or "dispatch.Refuse" when the call sits in
+	// the right-hand side of an assignment whose error variable reaches, before
+	// any other use, `if errors.Is(<it>, ErrWrongPassphrase) { <it> =
+	// refuser(..<it>..) }` (or a return of the refuser); "" otherwise. See
+	// typedRefusal.
+	TypedRefuser string
 }
 
 func (r Ref) String() string {
@@ -319,15 +356,23 @@ func NonTestReferences(scope Scope, targets []Target) (Result, error) {
 		})
 
 		allowed := scope.allows(rel)
-		add := func(t Target, pos token.Pos, qual string) {
-			res.Refs[rel] = append(res.Refs[rel], Ref{
+		var flows map[ast.Expr]Flow
+		if scope.Flow {
+			flows = callFlows(file)
+		}
+		add := func(t Target, pos token.Pos, qual string, callee ast.Expr) {
+			r := Ref{
 				Target:    t,
 				File:      rel,
 				Line:      fset.Position(pos).Line,
 				Qualifier: qual,
 				Func:      enclosingFunc(file, pos),
 				Allowed:   allowed,
-			})
+			}
+			if scope.Flow {
+				r.Flow = flows[callee]
+			}
+			res.Refs[rel] = append(res.Refs[rel], r)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch node := n.(type) {
@@ -343,9 +388,9 @@ func NonTestReferences(scope Scope, targets []Target) (Result, error) {
 				for _, t := range cands {
 					switch {
 					case t.AnyQualifier:
-						add(t, node.Sel.Pos(), qual)
+						add(t, node.Sel.Pos(), qual, node)
 					case t.ImportPath != "" && qual != "" && localName[qual] == t.ImportPath:
-						add(t, node.Sel.Pos(), qual)
+						add(t, node.Sel.Pos(), qual, node)
 					}
 				}
 			case *ast.Ident:
@@ -354,7 +399,7 @@ func NonTestReferences(scope Scope, targets []Target) (Result, error) {
 				}
 				for _, t := range byName[node.Name] {
 					if t.ImportPath == "" && !t.AnyQualifier && !t.Literal {
-						add(t, node.Pos(), "")
+						add(t, node.Pos(), "", node)
 					}
 				}
 			case *ast.BasicLit:
@@ -367,7 +412,7 @@ func NonTestReferences(scope Scope, targets []Target) (Result, error) {
 				}
 				for _, t := range byName[v] {
 					if t.Literal {
-						add(t, node.Pos(), "")
+						add(t, node.Pos(), "", node)
 					}
 				}
 			}
@@ -490,4 +535,259 @@ func isGoIdent(s string) bool {
 		}
 	}
 	return true
+}
+
+// callFlows maps every callee expression of file (the Fun of a CallExpr) to the
+// Flow of its call. A callee not in the map is a value reference.
+func callFlows(file *ast.File) map[ast.Expr]Flow {
+	out := map[ast.Expr]Flow{}
+	// Every call first, as a bare call...
+	ast.Inspect(file, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			out[unparen(c.Fun)] = Flow{Call: true}
+		}
+		return true
+	})
+	// ...then, for each statement list, the calls that are the whole right-hand
+	// side of an assignment, with what follows them.
+	visitList := func(list []ast.Stmt) {
+		for i, st := range list {
+			as, ok := st.(*ast.AssignStmt)
+			if !ok || len(as.Rhs) != 1 || len(as.Lhs) < 2 {
+				continue
+			}
+			call, ok := as.Rhs[0].(*ast.CallExpr)
+			if !ok {
+				continue
+			}
+			f := Flow{Call: true, Assigned: true}
+			if id, ok := as.Lhs[len(as.Lhs)-1].(*ast.Ident); ok && id.Name != "_" {
+				f.ErrVar = id.Name
+			}
+			if f.ErrVar != "" {
+				for _, a := range call.Args {
+					ast.Inspect(a, func(n ast.Node) bool {
+						if id, ok := n.(*ast.Ident); ok && id.Name == f.ErrVar {
+							f.ErrInArgs = true
+						}
+						return true
+					})
+				}
+				if i+1 < len(list) {
+					if ifs, ok := list[i+1].(*ast.IfStmt); ok && ifs.Init == nil && ifs.Else == nil && isNotNil(ifs.Cond, f.ErrVar) {
+						f.NextIfErr = true
+						for _, bs := range ifs.Body.List {
+							if ret, ok := bs.(*ast.ReturnStmt); ok {
+								f.Refusers = append(f.Refusers, refusersOf(ret, f.ErrVar)...)
+							}
+						}
+					}
+				}
+			}
+			out[unparen(call.Fun)] = f
+		}
+	}
+	// ...and, for every assignment, the typed-refusal flow of each call nested in
+	// its right-hand side: the error variable the assignment stores must reach an
+	// `if errors.Is(<that variable>, ErrWrongPassphrase)` whose body refuses THAT
+	// variable, before anything else uses it.
+	visitGuard := func(list []ast.Stmt) {
+		for i, st := range list {
+			as, ok := st.(*ast.AssignStmt)
+			if !ok || len(as.Rhs) != 1 {
+				continue
+			}
+			id, ok := as.Lhs[len(as.Lhs)-1].(*ast.Ident)
+			if !ok || id.Name == "_" {
+				continue
+			}
+			g := typedRefusal(list[i+1:], id.Name)
+			if g == "" {
+				continue
+			}
+			ast.Inspect(as.Rhs[0], func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok {
+					f := out[unparen(c.Fun)]
+					f.TypedRefuser = g
+					out[unparen(c.Fun)] = f
+				}
+				return true
+			})
+		}
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.BlockStmt:
+			visitList(x.List)
+			visitGuard(x.List)
+		case *ast.CaseClause:
+			visitList(x.Body)
+			visitGuard(x.Body)
+		case *ast.CommClause:
+			visitList(x.Body)
+			visitGuard(x.Body)
+		}
+		return true
+	})
+	return out
+}
+
+// typedRefusal walks the statements that follow an assignment of errVar and
+// returns the refuser (as written) the first use of errVar reaches, or "". The
+// first statement that mentions errVar must be one of:
+//   - `if errVar != nil { ... }` (no init, no else): the walk continues in its body;
+//   - `errVar = f(..., errVar, ...)`: a wrap that keeps the error; the walk goes on;
+//   - `if errors.Is(errVar, ...ErrWrongPassphrase) { ... }` (no init, no else)
+//     whose body assigns errVar from, or returns, a call named refuseIfWrite or
+//     dispatch.Refuse that mentions errVar in its arguments: the answer.
+//
+// Any other statement that mentions errVar (a return of it, a use as another
+// call's argument, a different condition) ends the walk with "".
+func typedRefusal(list []ast.Stmt, errVar string) string {
+	for _, st := range list {
+		if !mentions(st, errVar) {
+			continue
+		}
+		switch x := st.(type) {
+		case *ast.IfStmt:
+			if x.Init != nil || x.Else != nil {
+				return ""
+			}
+			if isNotNil(x.Cond, errVar) {
+				return typedRefusal(x.Body.List, errVar)
+			}
+			if isErrorsIsWrong(x.Cond, errVar) {
+				return refusalIn(x.Body.List, errVar)
+			}
+			return ""
+		case *ast.AssignStmt:
+			if len(x.Lhs) == 1 && len(x.Rhs) == 1 {
+				if l, ok := x.Lhs[0].(*ast.Ident); ok && l.Name == errVar {
+					if c, ok := x.Rhs[0].(*ast.CallExpr); ok && argMentions(c, errVar) {
+						continue
+					}
+				}
+			}
+			return ""
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+// isErrorsIsWrong reports whether cond is errors.Is(errVar, <...>ErrWrongPassphrase).
+func isErrorsIsWrong(cond ast.Expr, errVar string) bool {
+	c, ok := unparen(cond).(*ast.CallExpr)
+	if !ok || exprText(unparen(c.Fun)) != "errors.Is" || len(c.Args) != 2 {
+		return false
+	}
+	id, ok := c.Args[0].(*ast.Ident)
+	return ok && id.Name == errVar && mentions(c.Args[1], "ErrWrongPassphrase")
+}
+
+func argMentions(c *ast.CallExpr, name string) bool {
+	for _, a := range c.Args {
+		if mentions(a, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// refusalIn finds, in the body of the typed branch, `errVar = R(..errVar..)` or
+// `return ..R(..errVar..)..` with R = refuseIfWrite or dispatch.Refuse.
+func refusalIn(list []ast.Stmt, errVar string) string {
+	found := ""
+	look := func(e ast.Expr) {
+		ast.Inspect(e, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if t := exprText(unparen(c.Fun)); (t == "refuseIfWrite" || t == "dispatch.Refuse") && argMentions(c, errVar) {
+					found = t
+				}
+			}
+			return found == ""
+		})
+	}
+	for _, st := range list {
+		switch x := st.(type) {
+		case *ast.AssignStmt:
+			if len(x.Lhs) == 1 && len(x.Rhs) == 1 {
+				if l, ok := x.Lhs[0].(*ast.Ident); ok && l.Name == errVar {
+					look(x.Rhs[0])
+				}
+			}
+		case *ast.ReturnStmt:
+			for _, r := range x.Results {
+				look(r)
+			}
+		}
+	}
+	return found
+}
+
+// mentions reports whether n contains an identifier or selector named name.
+func mentions(n ast.Node, name string) bool {
+	found := false
+	ast.Inspect(n, func(m ast.Node) bool {
+		switch x := m.(type) {
+		case *ast.Ident:
+			if x.Name == name {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func unparen(e ast.Expr) ast.Expr {
+	for {
+		p, ok := e.(*ast.ParenExpr)
+		if !ok {
+			return e
+		}
+		e = p.X
+	}
+}
+
+// isNotNil reports whether cond is `<name> != nil`.
+func isNotNil(cond ast.Expr, name string) bool {
+	be, ok := unparen(cond).(*ast.BinaryExpr)
+	if !ok || be.Op != token.NEQ {
+		return false
+	}
+	x, ok1 := be.X.(*ast.Ident)
+	y, ok2 := be.Y.(*ast.Ident)
+	return ok1 && ok2 && x.Name == name && y.Name == "nil"
+}
+
+// refusersOf lists, as written, every call inside ret's results whose last
+// argument is exactly the identifier errVar.
+func refusersOf(ret *ast.ReturnStmt, errVar string) []string {
+	var out []string
+	for _, r := range ret.Results {
+		ast.Inspect(r, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok || len(c.Args) == 0 {
+				return true
+			}
+			if id, ok := c.Args[len(c.Args)-1].(*ast.Ident); ok && id.Name == errVar {
+				out = append(out, exprText(c.Fun))
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// exprText prints a callee as written: `f`, `pkg.F`, `a.b.F`.
+func exprText(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return x.Name
+	case *ast.SelectorExpr:
+		return exprText(x.X) + "." + x.Sel.Name
+	}
+	return fmt.Sprintf("%T", e)
 }

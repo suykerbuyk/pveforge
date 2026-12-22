@@ -26,6 +26,9 @@ func NewClientForTarget(t *roster.Target, passphrase string) (*Client, error) {
 		return nil, fmt.Errorf("target %q has no token auth; run `pveforge bootstrap` first", t.ID)
 	}
 	tokenSecret, err := roster.DecryptString(t.Token.SecretEnc, passphrase)
+	if errors.Is(err, roster.ErrWrongPassphrase) {
+		return nil, fmt.Errorf("decrypt target %q token: %w; check the roster passphrase source", t.ID, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("decrypt target %q token: %w", t.ID, err)
 	}

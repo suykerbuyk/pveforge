@@ -22,7 +22,7 @@ func resolveRoutedClient(cmd *cobra.Command, targetID string) (*pve.RoutedClient
 	}
 	passphrase, err := roster.ResolvePassphraseContext(cmd.Context(), rosterPath)
 	if err != nil {
-		return nil, err
+		return nil, refuseIfWrite(cmd, err)
 	}
 	r, err := roster.Load(rosterPath)
 	if err != nil {
@@ -32,7 +32,11 @@ func resolveRoutedClient(cmd *cobra.Command, targetID string) (*pve.RoutedClient
 	if t == nil {
 		return nil, fmt.Errorf("target %q not found in roster %s", targetID, rosterPath)
 	}
-	return withRosterHint(pve.NewRoutedClient(t, passphrase))(rosterPath)
+	rc, err := withRosterHint(pve.NewRoutedClient(t, passphrase))(rosterPath)
+	if errors.Is(err, roster.ErrWrongPassphrase) {
+		err = refuseIfWrite(cmd, err)
+	}
+	return rc, err
 }
 
 // withRosterHint adds the roster the refusal came from to ErrTLSPinRequired,

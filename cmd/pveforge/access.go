@@ -76,8 +76,11 @@ func openRootAccessAndREST(cmd *cobra.Command, targetID string, noSSHKey, tokenV
 // openRootAccessAndRESTRefusing is openRootAccessAndREST with refuse applied
 // to the refusals it makes about the operator's own request (no SSH key,
 // fingerprint flag, pin mismatch). Failures of the environment (the roster, a
-// missing target, the passphrase, a key that will not decrypt, the REST client)
-// are returned as they are.
+// missing target, a REST client that will not build) are returned as they are.
+// A passphrase that cannot be obtained, and one that does not open the
+// roster's secrets, are marked by refuseIfWrite instead, not by refuse: they
+// are not about the operator's request, they are about the verb's tier (a
+// write verb exits 4, a read verb 1), and the tier is the running command's.
 func openRootAccessAndRESTRefusing(cmd *cobra.Command, targetID string, noSSHKey, tokenView bool, refuse func(error) error) (*bootstrap.RootAccess, *roster.Target, *pve.RoutedClient, func(), error) {
 	rosterPath, err := resolveRosterPathFromFlagOrEnv(cmd)
 	if err != nil {
@@ -119,7 +122,7 @@ func openRootAccessAndRESTRefusing(cmd *cobra.Command, targetID string, noSSHKey
 	}
 	pass, err := roster.ResolvePassphraseContext(cmd.Context(), rosterPath)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, refuseIfWrite(cmd, err)
 	}
 	opts := bootstrap.AccessOptions{Addr: net.JoinHostPort(t.Host, accessSSHPort)}
 	closeREST := func() {}
@@ -127,6 +130,9 @@ func openRootAccessAndRESTRefusing(cmd *cobra.Command, targetID string, noSSHKey
 	if tokenView && t.Token != nil {
 		rc, err := withRosterHint(pve.NewRoutedClient(t, pass))(rosterPath)
 		if err != nil {
+			if errors.Is(err, roster.ErrWrongPassphrase) {
+				err = refuseIfWrite(cmd, err)
+			}
 			return nil, nil, nil, nil, err
 		}
 		rest, opts.REST, opts.OwnToken, closeREST = rc, rc, t.Token.ID, func() { _ = rc.Close() }
@@ -137,7 +143,11 @@ func openRootAccessAndRESTRefusing(cmd *cobra.Command, targetID string, noSSHKey
 		key, err := roster.DecryptString(t.SSH.PrivateKeyEnc, pass)
 		if err != nil {
 			closeREST()
-			return nil, nil, nil, nil, fmt.Errorf("decrypt ssh key for %q: %w", targetID, err)
+			err = fmt.Errorf("decrypt ssh key for %q: %w", targetID, err)
+			if errors.Is(err, roster.ErrWrongPassphrase) {
+				err = refuseIfWrite(cmd, fmt.Errorf("%w; check the roster passphrase source", err))
+			}
+			return nil, nil, nil, nil, err
 		}
 		opts.SSHUser, opts.PrivateKeyPEM, opts.HostKeyFingerprint = t.SSH.User, key, t.SSH.HostKeyFingerprint
 	}

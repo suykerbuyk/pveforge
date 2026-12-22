@@ -1,0 +1,4799 @@
+{
+ "contract": {
+  "pveforge": {
+   "schema_version": 2
+  }
+ },
+ "env": [
+  {
+   "direction": "in",
+   "name": "ALL_PROXY",
+   "scope": "harness",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "HARNESS_CREATED_FILE",
+   "scope": "harness",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "HARNESS_PROBE_MIN_FREE_GIB",
+   "scope": "harness",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "HARNESS_RESET_MIN_FREE_GIB",
+   "scope": "harness",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "HARNESS_STORAGE",
+   "scope": "harness",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "HTTPS_PROXY",
+   "scope": "proxy",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "HTTP_PROXY",
+   "scope": "proxy",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "NO_PROXY",
+   "scope": "proxy",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "PVEFORGE_HARNESS_AGE_IDENTITY",
+   "scope": "harness-secrets",
+   "secret": true
+  },
+  {
+   "direction": "in",
+   "name": "PVEFORGE_HARNESS_AGE_IDENTITY_FILE",
+   "scope": "harness-secrets",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "PVEFORGE_HARNESS_NESTED_ROOT_PASSWORD",
+   "scope": "harness-secrets",
+   "secret": true
+  },
+  {
+   "direction": "in",
+   "name": "PVEFORGE_HARNESS_OUTER_ROSTERS",
+   "scope": "harness",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "PVEFORGE_HARNESS_ROSTER",
+   "scope": "harness",
+   "secret": false
+  },
+  {
+   "direction": "out",
+   "execChild": "set",
+   "name": "PVEFORGE_PVE_AUTHORIZATION",
+   "scope": "exec-child",
+   "secret": true
+  },
+  {
+   "direction": "in",
+   "execChild": "removed",
+   "name": "PVEFORGE_PVE_PASSWORD",
+   "scope": "core",
+   "secret": true
+  },
+  {
+   "direction": "in",
+   "name": "PVEFORGE_ROSTER",
+   "scope": "core",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "execChild": "removed",
+   "name": "PVEFORGE_ROSTER_PASSPHRASE",
+   "scope": "core",
+   "secret": true
+  },
+  {
+   "direction": "in",
+   "execChild": "removed",
+   "name": "PVEFORGE_ROSTER_PASSPHRASE_COMMAND",
+   "scope": "core",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "all_proxy",
+   "scope": "harness",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "http_proxy",
+   "scope": "proxy",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "https_proxy",
+   "scope": "proxy",
+   "secret": false
+  },
+  {
+   "direction": "in",
+   "name": "no_proxy",
+   "scope": "proxy",
+   "secret": false
+  }
+ ],
+ "exitStatuses": [
+  {
+   "code": 0,
+   "meaning": "the command completed, including one that completed with a printed warning",
+   "name": "success"
+  },
+  {
+   "code": 1,
+   "meaning": "the command failed (including a usage error); also a failure after a change was made, and a lost response on a synchronous write, which is not proof that nothing changed",
+   "name": "failure"
+  },
+  {
+   "code": 3,
+   "meaning": "a change was dispatched and its outcome was not observed",
+   "name": "outcome_unknown"
+  },
+  {
+   "code": 4,
+   "meaning": "refused before anything was changed on a PVE host or in the roster file",
+   "name": "refused"
+  },
+  {
+   "code": 130,
+   "meaning": "interrupted by SIGINT",
+   "name": "interrupted_sigint"
+  },
+  {
+   "code": 143,
+   "meaning": "interrupted by SIGTERM",
+   "name": "interrupted_sigterm"
+  }
+ ],
+ "name": "pveforge",
+ "roster": {
+  "keys": [
+   "targets",
+   "targets.api_port",
+   "targets.export",
+   "targets.host",
+   "targets.id",
+   "targets.insecure_tls",
+   "targets.node",
+   "targets.ssh",
+   "targets.ssh.host_key_fingerprint",
+   "targets.ssh.host_key_source",
+   "targets.ssh.private_key_enc",
+   "targets.ssh.public_key",
+   "targets.ssh.user",
+   "targets.tls",
+   "targets.tls.source",
+   "targets.tls.spki_sha256",
+   "targets.token",
+   "targets.token.id",
+   "targets.token.secret_enc"
+  ]
+ },
+ "schemaVersion": 2,
+ "short": "Proxmox VE cluster lifecycle management",
+ "subcommands": [
+  {
+   "name": "access",
+   "short": "Read PVE's users, groups and ACLs (as root over SSH)",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "name": "host-key-fingerprint",
+       "type": "string",
+       "usage": "the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: for a target holding no pin, the --no-ssh-key password connection must present that key, checked before the password is sent, instead of trusting the host key on first use; for a target holding a pin it must equal that pin, or nothing is dialed. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves."
+      },
+      {
+       "default": "false",
+       "name": "no-ssh-key",
+       "type": "bool",
+       "usage": "connect as root with the PVE password (PVEFORGE_PVE_PASSWORD, else a prompt) for this run only, as bootstrap --no-ssh-key does; the connection is checked against the target's stored host key pin, else --host-key-fingerprint, else the host key is trusted on first use; required for a target that holds no SSH key"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "safe",
+     "name": "inventory",
+     "output": {
+      "keys": [
+       {
+        "keys": [
+         {
+          "kind": "array",
+          "name": "escalating",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "path"
+         },
+         {
+          "kind": "bool",
+          "name": "propagate"
+         },
+         {
+          "kind": "string",
+          "name": "role"
+         },
+         {
+          "kind": "string",
+          "name": "type"
+         },
+         {
+          "kind": "string",
+          "name": "ugid"
+         },
+         {
+          "kind": "string",
+          "name": "via",
+          "optional": true
+         }
+        ],
+        "kind": "array",
+        "name": "acls",
+        "optional": true
+       },
+       {
+        "keys": [
+         {
+          "keys": [
+           {
+            "kind": "string",
+            "name": "path"
+           },
+           {
+            "kind": "bool",
+            "name": "propagate"
+           },
+           {
+            "kind": "string",
+            "name": "role"
+           },
+           {
+            "kind": "string",
+            "name": "type"
+           },
+           {
+            "kind": "string",
+            "name": "ugid"
+           }
+          ],
+          "kind": "array",
+          "name": "acls"
+         },
+         {
+          "kind": "string",
+          "name": "comment",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "groupid"
+         },
+         {
+          "kind": "array",
+          "name": "members"
+         }
+        ],
+        "kind": "array",
+        "name": "groups",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "target"
+       },
+       {
+        "keys": [
+         {
+          "keys": [
+           {
+            "kind": "string",
+            "name": "path"
+           },
+           {
+            "kind": "bool",
+            "name": "propagate"
+           },
+           {
+            "kind": "string",
+            "name": "role"
+           },
+           {
+            "kind": "string",
+            "name": "type"
+           },
+           {
+            "kind": "string",
+            "name": "ugid"
+           }
+          ],
+          "kind": "array",
+          "name": "acls"
+         },
+         {
+          "kind": "string",
+          "name": "comment",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "email",
+          "optional": true
+         },
+         {
+          "kind": "bool",
+          "name": "enabled"
+         },
+         {
+          "kind": "array",
+          "name": "groups"
+         },
+         {
+          "keys": [
+           {
+            "kind": "number",
+            "name": "gid"
+           },
+           {
+            "kind": "string",
+            "name": "home"
+           },
+           {
+            "kind": "string",
+            "name": "name"
+           },
+           {
+            "kind": "string",
+            "name": "shell"
+           },
+           {
+            "kind": "number",
+            "name": "uid"
+           }
+          ],
+          "kind": "object",
+          "name": "os_account"
+         },
+         {
+          "kind": "string",
+          "name": "os_account_status"
+         },
+         {
+          "kind": "string",
+          "name": "realm"
+         },
+         {
+          "kind": "string",
+          "name": "userid"
+         }
+        ],
+        "kind": "array",
+        "name": "users",
+        "optional": true
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "List every user, group and ACL entry, and each @pam user's account on the node",
+     "use": "inventory <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "default": "[]",
+       "name": "also-roster",
+       "type": "stringArray",
+       "usage": "another roster whose SSH keys count as held (repeatable): every roster that can reach this cluster, so a key one of them uses is not reported as a stray"
+      },
+      {
+       "name": "host-key-fingerprint",
+       "type": "string",
+       "usage": "the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: for a target holding no pin, the --no-ssh-key password connection must present that key, checked before the password is sent, instead of trusting the host key on first use; for a target holding a pin it must equal that pin, or nothing is dialed. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves."
+      },
+      {
+       "default": "false",
+       "name": "no-ssh-key",
+       "type": "bool",
+       "usage": "connect as root with the PVE password (PVEFORGE_PVE_PASSWORD, else a prompt) for this run only, as bootstrap --no-ssh-key does; the connection is checked against the target's stored host key pin, else --host-key-fingerprint, else the host key is trusted on first use; required for a target that holds no SSH key"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "safe",
+     "name": "keys",
+     "output": {
+      "keys": [
+       {
+        "keys": [
+         {
+          "kind": "string",
+          "name": "comment"
+         },
+         {
+          "kind": "string",
+          "name": "fingerprint"
+         },
+         {
+          "kind": "array",
+          "name": "held_by"
+         },
+         {
+          "kind": "string",
+          "name": "remove_command",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "remove_command_withheld",
+          "optional": true
+         },
+         {
+          "kind": "bool",
+          "name": "stray"
+         }
+        ],
+        "kind": "array",
+        "name": "keys"
+       },
+       {
+        "kind": "array",
+        "name": "rosters_checked"
+       },
+       {
+        "kind": "number",
+        "name": "strays"
+       },
+       {
+        "kind": "string",
+        "name": "target"
+       },
+       {
+        "kind": "array",
+        "name": "unverifiable"
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "List pveforge's SSH keys in root's authorized_keys, and which roster holds each (read-only)",
+     "use": "keys <target-id>"
+    }
+   ],
+   "use": "access"
+  },
+  {
+   "name": "acl",
+   "short": "Grant PVE ACL entries (written as root over SSH)",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "false",
+       "name": "dry-run",
+       "type": "bool",
+       "usage": "read and judge everything, print the commands that would be sent, write nothing"
+      },
+      {
+       "name": "host-key-fingerprint",
+       "type": "string",
+       "usage": "the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: for a target holding no pin, the --no-ssh-key password connection must present that key, checked before the password is sent, instead of trusting the host key on first use; for a target holding a pin it must equal that pin, or nothing is dialed. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves."
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "false",
+       "name": "no-ssh-key",
+       "type": "bool",
+       "usage": "connect as root with the PVE password (PVEFORGE_PVE_PASSWORD, else a prompt) for this run only, as bootstrap --no-ssh-key does; the connection is checked against the target's stored host key pin, else --host-key-fingerprint, else the host key is trusted on first use; required for a target that holds no SSH key"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "role",
+       "type": "string",
+       "usage": "the role to ensure and grant (default ForgeVMAdminAudit); its id may not start with \"pve\" in any case"
+      },
+      {
+       "default": "false",
+       "name": "role-only",
+       "type": "bool",
+       "usage": "ensure and validate the role only: never read the token's permissions and never add the role to it, whatever the roster holds (the order for a fresh or rebuilt target: this, then bootstrap --grant /:ForgeVMAdminAudit::1)"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "name": "vmid",
+       "type": "string",
+       "usage": "also check the privileges on this VM in the final verdict (a canonical decimal vmid)"
+      },
+      {
+       "default": "false",
+       "name": "yes",
+       "requiredWhen": "a write is planned and there is no terminal to ask on",
+       "type": "bool",
+       "usage": "confirm the write without asking (required when there is no terminal to ask on); has no effect with --dry-run"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "enable-vm-destroy",
+     "output": {
+      "keys": [
+       {
+        "kind": "string",
+        "name": "after_rule",
+        "optional": true
+       },
+       {
+        "kind": "bool",
+        "name": "dry_run",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "next",
+        "optional": true
+       },
+       {
+        "kind": "array",
+        "name": "notes",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "outcome"
+       },
+       {
+        "kind": "array",
+        "name": "planned",
+        "optional": true
+       },
+       {
+        "kind": "array",
+        "name": "privileges"
+       },
+       {
+        "kind": "bool",
+        "name": "ready",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "role"
+       },
+       {
+        "keys": [
+         {
+          "kind": "string",
+          "name": "detail",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "hint",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "path"
+         },
+         {
+          "kind": "string",
+          "name": "requirement"
+         },
+         {
+          "kind": "string",
+          "name": "verdict"
+         }
+        ],
+        "kind": "array",
+        "name": "rows",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "scope",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "target"
+       },
+       {
+        "kind": "string",
+        "name": "token",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "verdict",
+        "optional": true
+       },
+       {
+        "kind": "array",
+        "name": "widened",
+        "optional": true
+       },
+       {
+        "kind": "bool",
+        "name": "wrote"
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "Give the roster's token the privileges `vm destroy` needs, without rotating it",
+     "use": "enable-vm-destroy <target-id> [--role NAME] [--dry-run] [--role-only] [--yes] [--vmid N]"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "false",
+       "name": "allow-escalating-role",
+       "type": "bool",
+       "usage": "allow a role conferring an escalating privilege: Permissions.Modify, User.Modify, Sys.Modify, Realm.Allocate, Sys.Console, VM.Monitor, Realm.AllocateUser, Datastore.Allocate, Mapping.Modify"
+      },
+      {
+       "default": "[]",
+       "name": "grant",
+       "type": "stringArray",
+       "usage": "a grant PATH:ROLE[:PRIVS[:PROPAGATE]] (repeatable; PROPAGATE defaults to 0)"
+      },
+      {
+       "name": "group",
+       "type": "string",
+       "usage": "grant to this group"
+      },
+      {
+       "name": "host-key-fingerprint",
+       "type": "string",
+       "usage": "the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: for a target holding no pin, the --no-ssh-key password connection must present that key, checked before the password is sent, instead of trusting the host key on first use; for a target holding a pin it must equal that pin, or nothing is dialed. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves."
+      },
+      {
+       "default": "false",
+       "name": "no-ssh-key",
+       "type": "bool",
+       "usage": "connect as root with the PVE password (PVEFORGE_PVE_PASSWORD, else a prompt) for this run only, as bootstrap --no-ssh-key does; the connection is checked against the target's stored host key pin, else --host-key-fingerprint, else the host key is trusted on first use; required for a target that holds no SSH key"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "name": "token",
+       "type": "string",
+       "usage": "grant to this API token (<name>@<realm>!<tokenname>)"
+      },
+      {
+       "name": "user",
+       "type": "string",
+       "usage": "grant to this user (<name>@<realm>)"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "grant",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Grant a role on a path to a user, group or token",
+     "use": "grant <target-id> (--user <userid> | --group <groupid> | --token <tokenid>) --grant PATH:ROLE[:PRIVS[:PROPAGATE]]..."
+    }
+   ],
+   "use": "acl"
+  },
+  {
+   "name": "api",
+   "short": "Raw PVE REST API passthrough for paths with no dedicated command yet",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "path",
+       "required": true
+      },
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ],
+      "state": "unobserved_dispatch"
+     },
+     "flags": [
+      {
+       "default": "[]",
+       "name": "data",
+       "type": "stringArray",
+       "usage": "a key=value request parameter (repeatable)"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time. A path that names a pveforge-managed object is always locked, with or without --unsafe-no-lock. On any other path no lock is taken and this flag has no effect; there, post, put and delete are refused unless --unsafe-no-lock is given"
+      },
+      {
+       "default": "false",
+       "name": "no-wait",
+       "type": "bool",
+       "usage": "if PVE returns a task id (UPID), print it and exit without waiting for the task; the object lock is released before the task finishes"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "default": "false",
+       "name": "unsafe-no-lock",
+       "type": "bool",
+       "usage": "proceed without internal/lock protection when <path> doesn't match a known pveforge-managed object type"
+      },
+      {
+       "default": "0s",
+       "name": "wait-timeout",
+       "type": "duration",
+       "usage": "give up waiting for a returned task after this long (0 = the 10m0s ceiling; may not exceed it)"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "delete",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Raw PVE REST DELETE against <path>",
+     "use": "delete <path> <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "path",
+       "required": true
+      },
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "default": "[]",
+       "name": "data",
+       "type": "stringArray",
+       "usage": "a key=value request parameter (repeatable)"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time. A path that names a pveforge-managed object is always locked, with or without --unsafe-no-lock. On any other path no lock is taken and this flag has no effect; there, post, put and delete are refused unless --unsafe-no-lock is given"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "default": "false",
+       "name": "unsafe-no-lock",
+       "type": "bool",
+       "usage": "proceed without internal/lock protection when <path> doesn't match a known pveforge-managed object type"
+      }
+     ],
+     "mutation": "safe",
+     "name": "get",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Raw PVE REST GET against <path>",
+     "use": "get <path> <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "path",
+       "required": true
+      },
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ],
+      "state": "unobserved_dispatch"
+     },
+     "flags": [
+      {
+       "default": "[]",
+       "name": "data",
+       "type": "stringArray",
+       "usage": "a key=value request parameter (repeatable)"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time. A path that names a pveforge-managed object is always locked, with or without --unsafe-no-lock. On any other path no lock is taken and this flag has no effect; there, post, put and delete are refused unless --unsafe-no-lock is given"
+      },
+      {
+       "default": "false",
+       "name": "no-wait",
+       "type": "bool",
+       "usage": "if PVE returns a task id (UPID), print it and exit without waiting for the task; the object lock is released before the task finishes"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "default": "false",
+       "name": "unsafe-no-lock",
+       "type": "bool",
+       "usage": "proceed without internal/lock protection when <path> doesn't match a known pveforge-managed object type"
+      },
+      {
+       "default": "0s",
+       "name": "wait-timeout",
+       "type": "duration",
+       "usage": "give up waiting for a returned task after this long (0 = the 10m0s ceiling; may not exceed it)"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "post",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Raw PVE REST POST against <path>",
+     "use": "post <path> <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "path",
+       "required": true
+      },
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ],
+      "state": "unobserved_dispatch"
+     },
+     "flags": [
+      {
+       "default": "[]",
+       "name": "data",
+       "type": "stringArray",
+       "usage": "a key=value request parameter (repeatable)"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time. A path that names a pveforge-managed object is always locked, with or without --unsafe-no-lock. On any other path no lock is taken and this flag has no effect; there, post, put and delete are refused unless --unsafe-no-lock is given"
+      },
+      {
+       "default": "false",
+       "name": "no-wait",
+       "type": "bool",
+       "usage": "if PVE returns a task id (UPID), print it and exit without waiting for the task; the object lock is released before the task finishes"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "default": "false",
+       "name": "unsafe-no-lock",
+       "type": "bool",
+       "usage": "proceed without internal/lock protection when <path> doesn't match a known pveforge-managed object type"
+      },
+      {
+       "default": "0s",
+       "name": "wait-timeout",
+       "type": "duration",
+       "usage": "give up waiting for a returned task after this long (0 = the 10m0s ceiling; may not exceed it)"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "put",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Raw PVE REST PUT against <path>",
+     "use": "put <path> <target-id>"
+    }
+   ],
+   "use": "api"
+  },
+  {
+   "args": [
+    {
+     "name": "target-id",
+     "required": true
+    }
+   ],
+   "exits": {
+    "codes": [
+     3,
+     4
+    ]
+   },
+   "flags": [
+    {
+     "default": "0",
+     "name": "api-port",
+     "type": "int",
+     "usage": "PVE API port (default 8006)"
+    },
+    {
+     "default": "0",
+     "name": "capture-port",
+     "type": "int",
+     "usage": "pveproxy's port ON THE NODE, where an insecure_tls target's TLS key is captured over SSH (default 8006); give it when --api-port reaches the node through a forward. It is not stored: repeat it on a later run that captures again"
+    },
+    {
+     "default": "[]",
+     "name": "grant",
+     "required": true,
+     "type": "stringArray",
+     "usage": "an ACL grant for the token, PATH:ROLE[:PRIVS[:PROPAGATE]] (repeatable; at least one is required, there is no default): ROLE on PATH, PRIVS an optional comma-separated privilege list pinning exactly the role's privileges, PROPAGATE 0 or 1 (default 0), e.g. /pool/p:PVEVMUser or /:PVEVMAdmin::1; if a grant's path, or its privileges, differ from the held token's effective grants, re-running bootstrap revokes that token on PVE (for every holder) and then tries to mint a replacement"
+    },
+    {
+     "name": "host",
+     "requiredWhen": "the target is not in the roster yet",
+     "type": "string",
+     "usage": "target host/IP (required unless the target already exists in the roster)"
+    },
+    {
+     "name": "host-key-fingerprint",
+     "requiredWhen": "a password session captures a TLS pin and --ssh-tofu is not given, or --reprovisioned is given",
+     "type": "string",
+     "usage": "the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: the password connection (the key install's, or --no-ssh-key's) must present that key, checked before the password is sent, instead of trusting the host key on first use. For a target that already holds a pinned key, a different value is refused before any connection. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves."
+    },
+    {
+     "default": "false",
+     "name": "insecure-tls",
+     "type": "bool",
+     "usage": "skip the API's certificate chain check and pin its key instead: every run captures the key over the SSH session and stores it as the target's TLS pin (a password session needs --host-key-fingerprint or --ssh-tofu), and REST to an insecure_tls target without a pin is refused"
+    },
+    {
+     "default": "0s",
+     "name": "lock-wait",
+     "type": "duration",
+     "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+    },
+    {
+     "default": "false",
+     "name": "no-ssh-key",
+     "requiredWhen": "the target holds a token but no SSH key",
+     "type": "bool",
+     "usage": "authenticate this run with the PVE password for its own duration only: no key is installed on the target and none is stored in the roster, so no SSH host key pin is stored either. Every such run is a fresh password connection: give --host-key-fingerprint on each one (an insecure_tls target requires it, or --ssh-tofu, since each such run captures its TLS pin), or the host key is trusted on first use; the accepted fingerprint is reported as host_key_fingerprint. A target bootstrapped this way needs this flag on every later run, and the flag is refused against a target whose roster entry holds an SSH keypair"
+    },
+    {
+     "name": "node",
+     "requiredWhen": "the target is not in the roster yet",
+     "type": "string",
+     "usage": "PVE node name (required unless the target already exists in the roster)"
+    },
+    {
+     "default": "kv",
+     "name": "output",
+     "shorthand": "o",
+     "type": "string",
+     "usage": "output format: \"kv\" or \"json\""
+    },
+    {
+     "default": "root@pam",
+     "name": "pve-user",
+     "type": "string",
+     "usage": "PAM/realm username to bootstrap with: the SSH LOGIN (must be an @pam user); the token's owner is --token-owner. In keyless mode this login's password is used on every run"
+    },
+    {
+     "default": "false",
+     "name": "reprovisioned",
+     "type": "bool",
+     "usage": "the node was rebuilt: replace its stored SSH host key pin, the keypair installed on it, and its TLS pin, together. Needs --host-key-fingerprint with the NEW key, read on the node's CONSOLE (ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub), never the key a failing connection presented. Every run still needs --grant (the roster stores none), --no-ssh-key for a keyless target, --capture-port if one was used, and the PVE password. Where the stored pins already match the node it runs as a plain bootstrap, so repeating it is safe. A non-root token owner, its ACLs, pools and roles do not survive a rebuild: recreate them first"
+    },
+    {
+     "name": "roster",
+     "type": "string",
+     "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+    },
+    {
+     "default": "22",
+     "name": "ssh-port",
+     "type": "int",
+     "usage": "SSH port on the target host"
+    },
+    {
+     "default": "false",
+     "name": "ssh-tofu",
+     "type": "bool",
+     "usage": "accept trust on first use of the SSH host key for a run whose password session captures an insecure_tls target's TLS pin (a first run, or --no-ssh-key); without it such a run needs --host-key-fingerprint. The pin is recorded with tls_pin_source ssh-tofu, only as good as that first connection"
+    },
+    {
+     "default": "pveforge",
+     "name": "token-id",
+     "type": "string",
+     "usage": "name of the scoped API token to create"
+    },
+    {
+     "name": "token-owner",
+     "type": "string",
+     "usage": "PVE principal that will own the token, as name@realm (default: --pve-user). It is not the SSH login and needs no SSH account. A non-root owner must itself hold the whole role at each granted path, or bootstrap refuses before touching anything. Changing it deliberately leaves the previous token live on PVE, held by nobody (orphaned_token), never revoked; omitting it when the roster holds another owner's token is refused"
+    }
+   ],
+   "mutation": "destructive",
+   "name": "bootstrap",
+   "output": {
+    "keys": [
+     {
+      "keys": [
+       {
+        "kind": "string",
+        "name": "path"
+       },
+       {
+        "kind": "array",
+        "name": "privs",
+        "optional": true
+       },
+       {
+        "kind": "bool",
+        "name": "propagate"
+       },
+       {
+        "kind": "string",
+        "name": "role"
+       }
+      ],
+      "kind": "array",
+      "name": "grants",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "host_key_fingerprint",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "leftover_state",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "leftover_token",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "orphaned_token",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "previous_host_key_fingerprint",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "previous_tls_spki_sha256",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "prior_token",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "replaced_reason",
+      "optional": true
+     },
+     {
+      "kind": "bool",
+      "name": "reprovisioned",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "roster_token",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "target"
+     },
+     {
+      "kind": "string",
+      "name": "tls_pin_source",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "tls_spki_sha256",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "token_id"
+     },
+     {
+      "kind": "string",
+      "name": "token_outcome"
+     },
+     {
+      "kind": "string",
+      "name": "validation"
+     }
+    ],
+    "kind": "object"
+   },
+   "short": "Bootstrap a target from PAM/realm username+password to a fully token-authenticated roster entry",
+   "use": "bootstrap <target-id>"
+  },
+  {
+   "name": "completion",
+   "short": "Generate the autocompletion script for the specified shell",
+   "subcommands": [
+    {
+     "flags": [
+      {
+       "default": "false",
+       "name": "no-descriptions",
+       "type": "bool",
+       "usage": "disable completion descriptions"
+      }
+     ],
+     "name": "bash",
+     "short": "Generate the autocompletion script for bash",
+     "use": "bash"
+    },
+    {
+     "flags": [
+      {
+       "default": "false",
+       "name": "no-descriptions",
+       "type": "bool",
+       "usage": "disable completion descriptions"
+      }
+     ],
+     "name": "fish",
+     "short": "Generate the autocompletion script for fish",
+     "use": "fish"
+    },
+    {
+     "flags": [
+      {
+       "default": "false",
+       "name": "no-descriptions",
+       "type": "bool",
+       "usage": "disable completion descriptions"
+      }
+     ],
+     "name": "powershell",
+     "short": "Generate the autocompletion script for powershell",
+     "use": "powershell"
+    },
+    {
+     "flags": [
+      {
+       "default": "false",
+       "name": "no-descriptions",
+       "type": "bool",
+       "usage": "disable completion descriptions"
+      }
+     ],
+     "name": "zsh",
+     "short": "Generate the autocompletion script for zsh",
+     "use": "zsh"
+    }
+   ],
+   "use": "completion"
+  },
+  {
+   "name": "discover",
+   "short": "Describe PVE's own object schema (layer 1) or a pveforge device type (layer 2)",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "type",
+       "required": false
+      }
+     ],
+     "flags": [
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      }
+     ],
+     "mutation": "safe",
+     "name": "device",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Describe a pveforge device-semantic resolver's schema (layer 2, purely local \u2014 no target/roster needed)",
+     "use": "device [type]"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "safe",
+     "name": "network",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Describe a network interface's schema, per PVE's own API-doc tree",
+     "use": "network <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "safe",
+     "name": "node",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Describe a node's status schema, per PVE's own API-doc tree",
+     "use": "node <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "default": "config",
+       "name": "verb",
+       "type": "string",
+       "usage": "which storage sub-resource to describe: \"config\" (cluster-wide definition, default) or \"status\" (per-node runtime status)"
+      }
+     ],
+     "mutation": "safe",
+     "name": "storage",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Describe a storage backend's config or status schema, per PVE's own API-doc tree",
+     "use": "storage <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "default": "config",
+       "name": "verb",
+       "type": "string",
+       "usage": "which VM sub-resource to describe: \"config\" or \"status\""
+      }
+     ],
+     "mutation": "safe",
+     "name": "vm",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Describe a VM's config or status schema, per PVE's own API-doc tree",
+     "use": "vm <target-id>"
+    }
+   ],
+   "use": "discover"
+  },
+  {
+   "args": [
+    {
+     "name": "target-id",
+     "required": true
+    }
+   ],
+   "exits": {
+    "codes": [
+     4
+    ]
+   },
+   "flags": [
+    {
+     "default": "0s",
+     "name": "lock-wait",
+     "type": "duration",
+     "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+    },
+    {
+     "default": "kv",
+     "name": "output",
+     "shorthand": "o",
+     "type": "string",
+     "usage": "output format: \"kv\" or \"json\""
+    },
+    {
+     "name": "roster",
+     "type": "string",
+     "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+    },
+    {
+     "name": "vmid",
+     "type": "string",
+     "usage": "also check the privileges on this VM (a canonical decimal vmid)"
+    }
+   ],
+   "mutation": "safe",
+   "name": "doctor",
+   "output": {
+    "keys": [
+     {
+      "kind": "string",
+      "name": "fix",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "node"
+     },
+     {
+      "kind": "string",
+      "name": "result"
+     },
+     {
+      "keys": [
+       {
+        "kind": "string",
+        "name": "detail",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "hint",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "path"
+       },
+       {
+        "kind": "string",
+        "name": "requirement"
+       },
+       {
+        "kind": "string",
+        "name": "verdict"
+       }
+      ],
+      "kind": "array",
+      "name": "rows"
+     },
+     {
+      "kind": "string",
+      "name": "target"
+     },
+     {
+      "kind": "string",
+      "name": "verb"
+     },
+     {
+      "kind": "number",
+      "name": "vmid",
+      "optional": true
+     }
+    ],
+    "kind": "object"
+   },
+   "short": "Report which privileges `vm destroy` needs and which the token holds",
+   "use": "doctor <target-id>"
+  },
+  {
+   "args": [
+    {
+     "name": "target",
+     "required": true
+    },
+    {
+     "afterDash": true,
+     "name": "command",
+     "required": true
+    },
+    {
+     "afterDash": true,
+     "name": "args",
+     "required": false,
+     "variadic": true
+    }
+   ],
+   "exits": {
+    "codes": [
+     4
+    ],
+    "state": "child_status"
+   },
+   "flags": [
+    {
+     "name": "roster",
+     "type": "string",
+     "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+    }
+   ],
+   "mutation": "destructive",
+   "name": "exec",
+   "output": {
+    "kind": "none"
+   },
+   "short": "Run a command with the target's API token in its environment",
+   "use": "exec <target> -- <command> [args...]"
+  },
+  {
+   "name": "group",
+   "short": "Ensure PVE groups (written as root over SSH)",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "groupid",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "name": "comment",
+       "type": "string",
+       "usage": "set the group's comment"
+      },
+      {
+       "name": "host-key-fingerprint",
+       "type": "string",
+       "usage": "the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: for a target holding no pin, the --no-ssh-key password connection must present that key, checked before the password is sent, instead of trusting the host key on first use; for a target holding a pin it must equal that pin, or nothing is dialed. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves."
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "false",
+       "name": "no-ssh-key",
+       "type": "bool",
+       "usage": "connect as root with the PVE password (PVEFORGE_PVE_PASSWORD, else a prompt) for this run only, as bootstrap --no-ssh-key does; the connection is checked against the target's stored host key pin, else --host-key-fingerprint, else the host key is trusted on first use; required for a target that holds no SSH key"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "mutating",
+     "name": "ensure",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Create a PVE group, or set its comment",
+     "use": "ensure <target-id> <groupid>"
+    }
+   ],
+   "use": "group"
+  },
+  {
+   "name": "harness",
+   "short": "Outer test-harness VM lifecycle (operator-driven)",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "name": "created-file",
+       "type": "string",
+       "usage": "path to this run's created-VM ledger (default $HARNESS_CREATED_FILE)"
+      },
+      {
+       "default": "false",
+       "name": "keep-on-failure",
+       "type": "bool",
+       "usage": "on failure, leave this run's VMs for inspection instead of destroying them"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "default": "pveforge-harness",
+       "name": "pool",
+       "type": "string",
+       "usage": "harness pool a VM must be a member of"
+      },
+      {
+       "default": "false",
+       "name": "repin",
+       "type": "bool",
+       "usage": "replace existing host-key pins for the three addresses (a new build makes new keys)"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "name": "storage",
+       "type": "string",
+       "usage": "the outer storage id (or $HARNESS_STORAGE)"
+      },
+      {
+       "default": "pveforge-harness",
+       "name": "tag",
+       "type": "string",
+       "usage": "harness tag a VM must carry"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "build",
+     "output": {
+      "keys": [
+       {
+        "kind": "string",
+        "name": "result"
+       },
+       {
+        "kind": "string",
+        "name": "storage"
+       },
+       {
+        "kind": "string",
+        "name": "target"
+       },
+       {
+        "kind": "array",
+        "name": "vmids"
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "Build the nested cluster's three outer VMs (690-692)",
+     "use": "build <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "false",
+       "name": "no-zfs",
+       "type": "bool",
+       "usage": "a build made without NODE_ZFS_GIB: no scsi1 required on the node VMs, no ZFS acceptance checks"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "default": "pveforge-harness",
+       "name": "pool",
+       "type": "string",
+       "usage": "harness pool a VM must be a member of"
+      },
+      {
+       "default": "false",
+       "name": "replace-golden",
+       "type": "bool",
+       "usage": "delete any existing golden first (never a mix of old and new)"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "name": "storage",
+       "type": "string",
+       "usage": "the outer storage id (or $HARNESS_STORAGE)"
+      },
+      {
+       "default": "pveforge-harness",
+       "name": "tag",
+       "type": "string",
+       "usage": "harness tag a VM must carry"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "golden",
+     "output": {
+      "keys": [
+       {
+        "kind": "string",
+        "name": "result"
+       },
+       {
+        "kind": "string",
+        "name": "storage"
+       },
+       {
+        "kind": "string",
+        "name": "target"
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "Take the nested harness's golden point (690-692)",
+     "use": "golden <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "name": "created-file",
+       "type": "string",
+       "usage": "path to this run's created-VM ledger (default $HARNESS_CREATED_FILE)"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "0",
+       "name": "min-free-gib",
+       "type": "int",
+       "usage": "minimum free GiB the storage must have (0 = $HARNESS_PROBE_MIN_FREE_GIB, else 520)"
+      },
+      {
+       "default": "pveforge-harness",
+       "name": "pool",
+       "type": "string",
+       "usage": "harness pool a VM must be a member of"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "default": "false",
+       "name": "static-only",
+       "type": "bool",
+       "usage": "run the static layer alone (no VM is created)"
+      },
+      {
+       "name": "storage",
+       "type": "string",
+       "usage": "the outer storage id (or $HARNESS_STORAGE)"
+      },
+      {
+       "default": "pveforge-harness",
+       "name": "tag",
+       "type": "string",
+       "usage": "harness tag a VM must carry"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "probe",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Probe an outer storage's capability (creates and destroys VM 690)",
+     "use": "probe <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "false",
+       "name": "no-zfs",
+       "type": "bool",
+       "usage": "a build made without NODE_ZFS_GIB: no scsi1 required on the node VMs, no ZFS acceptance checks"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "default": "pveforge-harness",
+       "name": "pool",
+       "type": "string",
+       "usage": "harness pool a VM must be a member of"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "name": "storage",
+       "type": "string",
+       "usage": "the outer storage id (or $HARNESS_STORAGE)"
+      },
+      {
+       "default": "pveforge-harness",
+       "name": "tag",
+       "type": "string",
+       "usage": "harness tag a VM must carry"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "reset",
+     "output": {
+      "keys": [
+       {
+        "kind": "string",
+        "name": "result"
+       },
+       {
+        "kind": "string",
+        "name": "storage"
+       },
+       {
+        "kind": "string",
+        "name": "target"
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "Reset the nested harness to its golden point (690-692)",
+     "use": "reset <target-id>"
+    },
+    {
+     "name": "vm",
+     "short": "Harness VM lifecycle verbs (stop, shutdown, destroy, gone, snapshot)",
+     "subcommands": [
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "vmid",
+         "required": true
+        }
+       ],
+       "exits": {
+        "codes": [
+         3,
+         4
+        ]
+       },
+       "flags": [
+        {
+         "name": "created-file",
+         "type": "string",
+         "usage": "path to this run's created-VM ledger (default $HARNESS_CREATED_FILE)"
+        },
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "default": "kv",
+         "name": "output",
+         "shorthand": "o",
+         "type": "string",
+         "usage": "output format: \"kv\" or \"json\""
+        },
+        {
+         "default": "pveforge-harness",
+         "name": "pool",
+         "type": "string",
+         "usage": "harness pool a VM must be a member of"
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        },
+        {
+         "default": "pveforge-harness",
+         "name": "tag",
+         "type": "string",
+         "usage": "harness tag a VM must carry"
+        },
+        {
+         "default": "false",
+         "name": "yes",
+         "required": true,
+         "type": "bool",
+         "usage": "confirm this irreversible destroy (required; does NOT bypass the created-by-this-run ledger gate)"
+        }
+       ],
+       "mutation": "destructive",
+       "name": "destroy",
+       "output": {
+        "keys": [
+         {
+          "kind": "string",
+          "name": "proof"
+         },
+         {
+          "kind": "string",
+          "name": "result"
+         },
+         {
+          "kind": "string",
+          "name": "target"
+         },
+         {
+          "kind": "number",
+          "name": "vmid"
+         }
+        ],
+        "kind": "object"
+       },
+       "short": "Destroy a harness VM and prove it is gone",
+       "use": "destroy <target-id> <vmid>"
+      },
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "vmid",
+         "required": true
+        }
+       ],
+       "flags": [
+        {
+         "name": "destroy-task",
+         "required": true,
+         "type": "string",
+         "usage": "the destroy task's UPID (required)"
+        },
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "default": "kv",
+         "name": "output",
+         "shorthand": "o",
+         "type": "string",
+         "usage": "output format: \"kv\" or \"json\""
+        },
+        {
+         "default": "pveforge-harness",
+         "name": "pool",
+         "type": "string",
+         "usage": "harness pool a VM must be a member of"
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        },
+        {
+         "default": "pveforge-harness",
+         "name": "tag",
+         "type": "string",
+         "usage": "harness tag a VM must carry"
+        }
+       ],
+       "mutation": "safe",
+       "name": "gone",
+       "output": {
+        "keys": [
+         {
+          "kind": "bool",
+          "name": "gone"
+         },
+         {
+          "kind": "string",
+          "name": "target"
+         },
+         {
+          "kind": "number",
+          "name": "vmid"
+         }
+        ],
+        "kind": "object"
+       },
+       "short": "Prove a destroyed harness VM is gone",
+       "use": "gone <target-id> <vmid>"
+      },
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "vmid",
+         "required": true
+        }
+       ],
+       "exits": {
+        "codes": [
+         3,
+         4
+        ]
+       },
+       "flags": [
+        {
+         "default": "false",
+         "name": "force-stop",
+         "type": "bool",
+         "usage": "let PVE hard-stop the VM if the graceful shutdown times out"
+        },
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "default": "kv",
+         "name": "output",
+         "shorthand": "o",
+         "type": "string",
+         "usage": "output format: \"kv\" or \"json\""
+        },
+        {
+         "default": "pveforge-harness",
+         "name": "pool",
+         "type": "string",
+         "usage": "harness pool a VM must be a member of"
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        },
+        {
+         "default": "pveforge-harness",
+         "name": "tag",
+         "type": "string",
+         "usage": "harness tag a VM must carry"
+        },
+        {
+         "default": "0",
+         "name": "timeout",
+         "type": "int",
+         "usage": "seconds PVE waits for the guest before giving up (0 = PVE default)"
+        }
+       ],
+       "mutation": "destructive",
+       "name": "shutdown",
+       "output": {
+        "keys": [
+         {
+          "kind": "string",
+          "name": "result"
+         },
+         {
+          "kind": "string",
+          "name": "target"
+         },
+         {
+          "kind": "number",
+          "name": "vmid"
+         }
+        ],
+        "kind": "object"
+       },
+       "short": "Gracefully shut down a harness VM",
+       "use": "shutdown <target-id> <vmid>"
+      },
+      {
+       "name": "snapshot",
+       "short": "Harness VM snapshot verbs (list, create, delete, rollback)",
+       "subcommands": [
+        {
+         "args": [
+          {
+           "name": "target-id",
+           "required": true
+          },
+          {
+           "name": "vmid",
+           "required": true
+          },
+          {
+           "name": "name",
+           "required": true
+          }
+         ],
+         "exits": {
+          "codes": [
+           3,
+           4
+          ]
+         },
+         "flags": [
+          {
+           "name": "description",
+           "type": "string",
+           "usage": "the snapshot's description"
+          },
+          {
+           "default": "0s",
+           "name": "lock-wait",
+           "type": "duration",
+           "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+          },
+          {
+           "default": "kv",
+           "name": "output",
+           "shorthand": "o",
+           "type": "string",
+           "usage": "output format: \"kv\" or \"json\""
+          },
+          {
+           "default": "pveforge-harness",
+           "name": "pool",
+           "type": "string",
+           "usage": "harness pool a VM must be a member of"
+          },
+          {
+           "name": "roster",
+           "type": "string",
+           "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+          },
+          {
+           "default": "pveforge-harness",
+           "name": "tag",
+           "type": "string",
+           "usage": "harness tag a VM must carry"
+          },
+          {
+           "default": "1",
+           "name": "vmstate",
+           "type": "int",
+           "usage": "capture RAM state (1) or disk-only (0)"
+          }
+         ],
+         "mutation": "mutating",
+         "name": "create",
+         "output": {
+          "keys": [
+           {
+            "kind": "string",
+            "name": "result"
+           },
+           {
+            "kind": "string",
+            "name": "snapshot"
+           },
+           {
+            "kind": "string",
+            "name": "target"
+           },
+           {
+            "kind": "number",
+            "name": "vmid"
+           }
+          ],
+          "kind": "object"
+         },
+         "short": "Create a harness VM snapshot (disk-only with --vmstate 0)",
+         "use": "create <target-id> <vmid> <name>"
+        },
+        {
+         "args": [
+          {
+           "name": "target-id",
+           "required": true
+          },
+          {
+           "name": "vmid",
+           "required": true
+          },
+          {
+           "name": "name",
+           "required": true,
+           "variadic": true
+          }
+         ],
+         "exits": {
+          "codes": [
+           3,
+           4
+          ]
+         },
+         "flags": [
+          {
+           "default": "0s",
+           "name": "lock-wait",
+           "type": "duration",
+           "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+          },
+          {
+           "default": "kv",
+           "name": "output",
+           "shorthand": "o",
+           "type": "string",
+           "usage": "output format: \"kv\" or \"json\""
+          },
+          {
+           "default": "pveforge-harness",
+           "name": "pool",
+           "type": "string",
+           "usage": "harness pool a VM must be a member of"
+          },
+          {
+           "name": "roster",
+           "type": "string",
+           "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+          },
+          {
+           "default": "pveforge-harness",
+           "name": "tag",
+           "type": "string",
+           "usage": "harness tag a VM must carry"
+          }
+         ],
+         "mutation": "destructive",
+         "name": "delete",
+         "output": {
+          "keys": [
+           {
+            "kind": "array",
+            "name": "absent"
+           },
+           {
+            "kind": "array",
+            "name": "deleted"
+           },
+           {
+            "kind": "string",
+            "name": "target"
+           },
+           {
+            "kind": "number",
+            "name": "vmid"
+           }
+          ],
+          "kind": "object"
+         },
+         "short": "Delete harness VM snapshots, newest first",
+         "use": "delete <target-id> <vmid> <name>..."
+        },
+        {
+         "args": [
+          {
+           "name": "target-id",
+           "required": true
+          },
+          {
+           "name": "vmid",
+           "required": true
+          }
+         ],
+         "flags": [
+          {
+           "default": "0s",
+           "name": "lock-wait",
+           "type": "duration",
+           "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+          },
+          {
+           "default": "kv",
+           "name": "output",
+           "shorthand": "o",
+           "type": "string",
+           "usage": "output format: \"kv\" or \"json\""
+          },
+          {
+           "default": "pveforge-harness",
+           "name": "pool",
+           "type": "string",
+           "usage": "harness pool a VM must be a member of"
+          },
+          {
+           "name": "roster",
+           "type": "string",
+           "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+          },
+          {
+           "default": "pveforge-harness",
+           "name": "tag",
+           "type": "string",
+           "usage": "harness tag a VM must carry"
+          }
+         ],
+         "mutation": "safe",
+         "name": "list",
+         "output": {
+          "keys": [
+           {
+            "kind": "array",
+            "name": "snapshots"
+           },
+           {
+            "kind": "string",
+            "name": "target"
+           },
+           {
+            "kind": "number",
+            "name": "vmid"
+           }
+          ],
+          "kind": "object"
+         },
+         "short": "List a harness VM's snapshots, oldest first",
+         "use": "list <target-id> <vmid>"
+        },
+        {
+         "args": [
+          {
+           "name": "target-id",
+           "required": true
+          },
+          {
+           "name": "vmid",
+           "required": true
+          },
+          {
+           "name": "name",
+           "required": true
+          }
+         ],
+         "exits": {
+          "codes": [
+           3,
+           4
+          ]
+         },
+         "flags": [
+          {
+           "default": "0s",
+           "name": "lock-wait",
+           "type": "duration",
+           "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+          },
+          {
+           "default": "kv",
+           "name": "output",
+           "shorthand": "o",
+           "type": "string",
+           "usage": "output format: \"kv\" or \"json\""
+          },
+          {
+           "default": "pveforge-harness",
+           "name": "pool",
+           "type": "string",
+           "usage": "harness pool a VM must be a member of"
+          },
+          {
+           "name": "roster",
+           "type": "string",
+           "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+          },
+          {
+           "default": "pveforge-harness",
+           "name": "tag",
+           "type": "string",
+           "usage": "harness tag a VM must carry"
+          },
+          {
+           "default": "false",
+           "name": "witness",
+           "type": "bool",
+           "usage": "prove the guest is running after the rollback via the guest agent"
+          }
+         ],
+         "mutation": "destructive",
+         "name": "rollback",
+         "output": {
+          "keys": [
+           {
+            "kind": "array",
+            "name": "cascade_order",
+            "optional": true
+           },
+           {
+            "kind": "array",
+            "name": "newer",
+            "optional": true
+           },
+           {
+            "kind": "string",
+            "name": "reason",
+            "optional": true
+           },
+           {
+            "kind": "string",
+            "name": "rollback"
+           },
+           {
+            "kind": "string",
+            "name": "snapshot"
+           },
+           {
+            "kind": "string",
+            "name": "target"
+           },
+           {
+            "kind": "number",
+            "name": "vmid"
+           },
+           {
+            "kind": "string",
+            "name": "witness",
+            "optional": true
+           }
+          ],
+          "kind": "object"
+         },
+         "short": "Roll a harness VM back to its newest snapshot",
+         "use": "rollback <target-id> <vmid> <name>"
+        }
+       ],
+       "use": "snapshot"
+      },
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "vmid",
+         "required": true
+        }
+       ],
+       "exits": {
+        "codes": [
+         3,
+         4
+        ]
+       },
+       "flags": [
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "default": "kv",
+         "name": "output",
+         "shorthand": "o",
+         "type": "string",
+         "usage": "output format: \"kv\" or \"json\""
+        },
+        {
+         "default": "pveforge-harness",
+         "name": "pool",
+         "type": "string",
+         "usage": "harness pool a VM must be a member of"
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        },
+        {
+         "default": "pveforge-harness",
+         "name": "tag",
+         "type": "string",
+         "usage": "harness tag a VM must carry"
+        },
+        {
+         "default": "0",
+         "name": "timeout",
+         "type": "int",
+         "usage": "seconds PVE waits before forcing the stop (0 = PVE default)"
+        }
+       ],
+       "mutation": "destructive",
+       "name": "stop",
+       "output": {
+        "keys": [
+         {
+          "kind": "string",
+          "name": "result"
+         },
+         {
+          "kind": "string",
+          "name": "target"
+         },
+         {
+          "kind": "number",
+          "name": "vmid"
+         }
+        ],
+        "kind": "object"
+       },
+       "short": "Hard-stop a harness VM",
+       "use": "stop <target-id> <vmid>"
+      }
+     ],
+     "use": "vm"
+    }
+   ],
+   "use": "harness"
+  },
+  {
+   "args": [
+    {
+     "name": "command",
+     "required": false
+    }
+   ],
+   "name": "help",
+   "short": "Help about any command",
+   "use": "help [command]"
+  },
+  {
+   "name": "network",
+   "short": "Inspect and change node-level network interfaces",
+   "subcommands": [
+    {
+     "name": "bridge",
+     "short": "Create or destroy a node-level network bridge (two-phase stage/commit)",
+     "subcommands": [
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "iface",
+         "required": true
+        },
+        {
+         "name": "field=value",
+         "required": false,
+         "variadic": true
+        }
+       ],
+       "exits": {
+        "codes": [
+         3,
+         4
+        ]
+       },
+       "flags": [
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "name": "management-bridge",
+         "required": true,
+         "type": "string",
+         "usage": "the node's own management bridge (e.g. vmbr0) \u2014 required, no default; see this command's --help for why"
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        }
+       ],
+       "mutation": "mutating",
+       "name": "create",
+       "output": {
+        "kind": "none"
+       },
+       "short": "Stage and commit a new node-level network bridge",
+       "use": "create <target-id> <iface> [field=value ...]"
+      },
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "iface",
+         "required": true
+        }
+       ],
+       "exits": {
+        "codes": [
+         3,
+         4
+        ]
+       },
+       "flags": [
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "name": "management-bridge",
+         "required": true,
+         "type": "string",
+         "usage": "the node's own management bridge (e.g. vmbr0) \u2014 required, no default; see this command's --help for why"
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        }
+       ],
+       "mutation": "destructive",
+       "name": "destroy",
+       "output": {
+        "kind": "none"
+       },
+       "short": "Stage and commit the removal of a node-level network bridge",
+       "use": "destroy <target-id> <iface>"
+      }
+     ],
+     "use": "bridge"
+    },
+    {
+     "name": "dhcp",
+     "short": "Bring a node's interface to DHCP (written as root over SSH)",
+     "subcommands": [
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "iface",
+         "required": true
+        }
+       ],
+       "exits": {
+        "codes": [
+         3,
+         4
+        ]
+       },
+       "flags": [
+        {
+         "default": "false",
+         "name": "allow-ring-on-dhcp",
+         "type": "bool",
+         "usage": "convert even though this node's corosync ring address sits on the interface (a lease that changes then breaks the ring)"
+        },
+        {
+         "default": "false",
+         "name": "dry-run",
+         "type": "bool",
+         "usage": "read and judge everything, print the plan, write nothing"
+        },
+        {
+         "name": "fqdn",
+         "type": "string",
+         "usage": "the node's FQDN, only to supply one the node lacks; it must agree with hostname -f when that has a domain"
+        },
+        {
+         "name": "host-key-fingerprint",
+         "type": "string",
+         "usage": "the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: for a target holding no pin, the --no-ssh-key password connection must present that key, checked before the password is sent, instead of trusting the host key on first use; for a target holding a pin it must equal that pin, or nothing is dialed. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves."
+        },
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "default": "false",
+         "name": "no-ssh-key",
+         "type": "bool",
+         "usage": "connect as root with the PVE password (PVEFORGE_PVE_PASSWORD, else a prompt) for this run only, as bootstrap --no-ssh-key does; the connection is checked against the target's stored host key pin, else --host-key-fingerprint, else the host key is trusted on first use; required for a target that holds no SSH key"
+        },
+        {
+         "default": "kv",
+         "name": "output",
+         "shorthand": "o",
+         "type": "string",
+         "usage": "output format: \"kv\" or \"json\""
+        },
+        {
+         "default": "5m0s",
+         "name": "revert-after",
+         "type": "duration",
+         "usage": "the dead-man revert: the node restores its pre-apply interfaces and hosts files by itself this long after it was armed unless the run committed (at least 4m5s, the post-apply budget)"
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        },
+        {
+         "default": "false",
+         "name": "yes",
+         "type": "bool",
+         "usage": "confirm the write without asking (required when there is no terminal to ask on); has no effect with --dry-run"
+        }
+       ],
+       "mutation": "mutating",
+       "name": "ensure",
+       "output": {
+        "keys": [
+         {
+          "kind": "string",
+          "name": "address",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "backup_dir",
+          "optional": true
+         },
+         {
+          "kind": "bool",
+          "name": "changed"
+         },
+         {
+          "kind": "string",
+          "name": "client_pid",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "dns",
+          "optional": true
+         },
+         {
+          "kind": "bool",
+          "name": "dry_run",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "e1"
+         },
+         {
+          "kind": "string",
+          "name": "e2"
+         },
+         {
+          "kind": "string",
+          "name": "e3"
+         },
+         {
+          "kind": "string",
+          "name": "e4"
+         },
+         {
+          "kind": "string",
+          "name": "e5"
+         },
+         {
+          "kind": "string",
+          "name": "e6"
+         },
+         {
+          "kind": "string",
+          "name": "e7"
+         },
+         {
+          "kind": "string",
+          "name": "e8"
+         },
+         {
+          "kind": "string",
+          "name": "fence",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "fqdn",
+          "optional": true
+         },
+         {
+          "kind": "bool",
+          "name": "hook_removed_by_revert",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "hook_sha256",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "iface"
+         },
+         {
+          "kind": "string",
+          "name": "lease_domain",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "lease_expires",
+          "optional": true
+         },
+         {
+          "kind": "array",
+          "name": "leftovers",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "mac",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "outcome"
+         },
+         {
+          "kind": "array",
+          "name": "plan",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "prune",
+          "optional": true
+         },
+         {
+          "kind": "array",
+          "name": "recover",
+          "optional": true
+         },
+         {
+          "kind": "bool",
+          "name": "revert_armed"
+         },
+         {
+          "kind": "string",
+          "name": "revert_deadline",
+          "optional": true
+         },
+         {
+          "kind": "array",
+          "name": "ring_on_iface",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "rollback",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "run_id",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "stable",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "state",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "strategy",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "target"
+         },
+         {
+          "kind": "number",
+          "name": "units_left"
+         }
+        ],
+        "kind": "object"
+       },
+       "short": "Bring a node's interface to DHCP, sending its hostname, and prove it",
+       "use": "ensure <target-id> <iface> [--dry-run] [--yes] [--revert-after DUR] [--allow-ring-on-dhcp] [--fqdn NAME]"
+      }
+     ],
+     "use": "dhcp"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "iface",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "safe",
+     "name": "get",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Get one network interface's config",
+     "use": "get <target-id> <iface>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "iface",
+       "required": true
+      },
+      {
+       "name": "field=value",
+       "required": true
+      },
+      {
+       "name": "field=value",
+       "required": false,
+       "variadic": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "mutating",
+     "name": "set",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Set one or more fields on an existing node-level network interface",
+     "use": "set <target-id> <iface> field=value [field=value ...]"
+    }
+   ],
+   "use": "network"
+  },
+  {
+   "name": "node",
+   "short": "Inspect nodes",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "safe",
+     "name": "get",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Get a node's detailed status",
+     "use": "get <target-id>"
+    }
+   ],
+   "use": "node"
+  },
+  {
+   "flags": [
+    {
+     "name": "roster",
+     "type": "string",
+     "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+    }
+   ],
+   "name": "roster",
+   "short": "Inspect and initialize the target roster file",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "0",
+       "name": "api-port",
+       "type": "int",
+       "usage": "the target's API port (default 8006)"
+      },
+      {
+       "name": "expect",
+       "type": "string",
+       "usage": "for a target the roster holds no TLS pin for: the pin you verified, sha256//<base64>; the validation's connection must present exactly that key, and it is written (source expect) after the token validates. Required for an insecure_tls target; for a CA-verified one it is optional and pins it as well"
+      },
+      {
+       "default": "[]",
+       "name": "grant",
+       "required": true,
+       "type": "stringArray",
+       "usage": "a scope the token must hold, PATH:ROLE[:PRIVS[:PROPAGATE]] (repeatable, at least one; the token must hold exactly these)"
+      },
+      {
+       "name": "host",
+       "requiredWhen": "the target is not in the roster yet",
+       "type": "string",
+       "usage": "the target's API host (defaults to the roster's, required for a new target)"
+      },
+      {
+       "default": "false",
+       "name": "insecure-tls",
+       "type": "bool",
+       "usage": "skip a new target's API certificate chain check and pin its key instead: the target then needs a TLS pin, the roster's or --expect's, or the import is refused before the secret is read"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "name": "node",
+       "requiredWhen": "the target is not in the roster yet",
+       "type": "string",
+       "usage": "the target's node name (defaults to the roster's, required for a new target)"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "default": "false",
+       "name": "replace",
+       "type": "bool",
+       "usage": "replace a different token the target already holds (the old token is not revoked)"
+      },
+      {
+       "name": "token-id",
+       "required": true,
+       "type": "string",
+       "usage": "the full token id, <user>@<realm>!<token name> (required)"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "import-token",
+     "output": {
+      "keys": [
+       {
+        "keys": [
+         {
+          "kind": "string",
+          "name": "path"
+         },
+         {
+          "kind": "array",
+          "name": "privs",
+          "optional": true
+         },
+         {
+          "kind": "bool",
+          "name": "propagate"
+         },
+         {
+          "kind": "string",
+          "name": "role"
+         }
+        ],
+        "kind": "array",
+        "name": "grants",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "host_key_fingerprint",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "leftover_state",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "leftover_token",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "orphaned_token",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "previous_host_key_fingerprint",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "previous_tls_spki_sha256",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "prior_token",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "replaced_reason",
+        "optional": true
+       },
+       {
+        "kind": "bool",
+        "name": "reprovisioned",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "roster_token",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "target"
+       },
+       {
+        "kind": "string",
+        "name": "tls_pin_source",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "tls_spki_sha256",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "token_id"
+       },
+       {
+        "kind": "string",
+        "name": "token_outcome"
+       },
+       {
+        "kind": "string",
+        "name": "validation"
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "Put an API token minted outside pveforge into the roster, once PVE proves its grants",
+     "use": "import-token <target-id>"
+    },
+    {
+     "args": [
+      {
+       "name": "path",
+       "required": false
+      }
+     ],
+     "exits": {
+      "codes": [
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "false",
+       "name": "force",
+       "type": "bool",
+       "usage": "overwrite an existing roster file"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "init",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Create a new, empty roster file",
+     "use": "init [path]"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "0",
+       "name": "capture-port",
+       "type": "int",
+       "usage": "pveproxy's port ON THE NODE, where the key is captured over SSH (default 8006)"
+      },
+      {
+       "name": "expect",
+       "type": "string",
+       "usage": "for a target without SSH auth: the pin you verified, sha256//<base64>; the target's address must serve exactly that key"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "default": "false",
+       "name": "print",
+       "type": "bool",
+       "usage": "capture and check the pin, and write nothing"
+      },
+      {
+       "default": "false",
+       "name": "repin",
+       "type": "bool",
+       "usage": "replace a different stored pin (a target with SSH auth only: its pinned session vouches for the new key)"
+      },
+      {
+       "default": "0",
+       "name": "ssh-port",
+       "type": "int",
+       "usage": "SSH port on the target host (default: the port pveforge dials a target's stored SSH pin on, 22; the roster stores none)"
+      }
+     ],
+     "mutation": "mutating",
+     "name": "pin-tls",
+     "output": {
+      "keys": [
+       {
+        "kind": "string",
+        "name": "previous",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "target"
+       },
+       {
+        "kind": "string",
+        "name": "tls_pin_source"
+       },
+       {
+        "kind": "string",
+        "name": "tls_spki_sha256"
+       },
+       {
+        "kind": "bool",
+        "name": "written"
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "Pin a target's TLS key without touching its token",
+     "use": "pin-tls <target-id>"
+    },
+    {
+     "exits": {
+      "codes": [
+       4
+      ]
+     },
+     "mutation": "destructive",
+     "name": "rekey",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Change the roster's passphrase: re-encrypt every secret in it under a new one",
+     "use": "rekey"
+    },
+    {
+     "args": [
+      {
+       "name": "path",
+       "required": false
+      }
+     ],
+     "flags": [
+      {
+       "default": "false",
+       "name": "require-tls-pins",
+       "type": "bool",
+       "usage": "fail when any insecure_tls target has no [targets.tls] pin, naming each"
+      }
+     ],
+     "mutation": "safe",
+     "name": "validate",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Parse and validate the roster file",
+     "use": "validate [path]"
+    }
+   ],
+   "use": "roster"
+  },
+  {
+   "mutation": "safe",
+   "name": "schema",
+   "short": "Print pveforge's own command tree \u2014 names, flags, and mutation levels \u2014 as JSON",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "old.json",
+       "required": true
+      },
+      {
+       "name": "new.json",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "name": "fail-on",
+       "type": "string",
+       "usage": "exit 1 when the verdict is this: \"breaking\""
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      }
+     ],
+     "mutation": "safe",
+     "name": "diff",
+     "output": {
+      "keys": [
+       {
+        "kind": "number",
+        "name": "additive"
+       },
+       {
+        "kind": "number",
+        "name": "breaking"
+       },
+       {
+        "keys": [
+         {
+          "kind": "string",
+          "name": "class"
+         },
+         {
+          "kind": "string",
+          "name": "kind"
+         },
+         {
+          "kind": "string",
+          "name": "now",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "path"
+         },
+         {
+          "kind": "string",
+          "name": "was",
+          "optional": true
+         }
+        ],
+        "kind": "array",
+        "name": "findings",
+        "optional": true
+       },
+       {
+        "kind": "number",
+        "name": "incomparable"
+       },
+       {
+        "kind": "number",
+        "name": "informational"
+       },
+       {
+        "kind": "number",
+        "name": "new_schema_version"
+       },
+       {
+        "kind": "number",
+        "name": "old_schema_version"
+       },
+       {
+        "kind": "string",
+        "name": "verdict"
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "Classify the change between two `pveforge schema` outputs as breaking or additive",
+     "use": "diff <old.json> <new.json> [--fail-on breaking]"
+    }
+   ],
+   "use": "schema"
+  },
+  {
+   "name": "storage",
+   "short": "Inspect and create storage backends",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "storage",
+       "required": true
+      },
+      {
+       "name": "filename",
+       "required": true
+      },
+      {
+       "name": "size",
+       "required": true
+      },
+      {
+       "name": "vmid",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "false",
+       "name": "force",
+       "type": "bool",
+       "usage": "re-run Apply even if the volume already exists (PVE then refuses the duplicate)"
+      },
+      {
+       "name": "format",
+       "type": "string",
+       "usage": "the volume format (raw, qcow2, ...); optional, PVE infers from the storage type when omitted"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "alloc",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Allocate a convention-named raw volume, idempotently",
+     "use": "alloc <target-id> <storage> <filename> <size> <vmid> [--format F]"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "name",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "[]",
+       "name": "data",
+       "requiredWhen": "--type zfspool is given (pool=<zpool>)",
+       "type": "stringArray",
+       "usage": "a raw PVE create parameter, key=value (repeatable): pool=..., content=..., nodes=..."
+      },
+      {
+       "default": "false",
+       "name": "force",
+       "type": "bool",
+       "usage": "re-POST even if the storage already matches (PVE refuses the duplicate); still refuses a differing definition"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "name": "type",
+       "required": true,
+       "type": "string",
+       "usage": "the PVE storage type to create (zfspool, dir, lvmthin, nfs, ...); required"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "create",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Create a storage definition, idempotently, refusing a differing one",
+     "use": "create <target-id> <name> --type <type> [--data key=value ...]"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "storage",
+       "required": true
+      },
+      {
+       "name": "vmid",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "false",
+       "name": "force",
+       "type": "bool",
+       "usage": "re-run Apply even when the determination reports no orphans"
+      },
+      {
+       "name": "host-key-fingerprint",
+       "type": "string",
+       "usage": "the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: for a target holding no pin, the --no-ssh-key password connection must present that key, checked before the password is sent, instead of trusting the host key on first use; for a target holding a pin it must equal that pin, or nothing is dialed. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves."
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "false",
+       "name": "no-ssh-key",
+       "type": "bool",
+       "usage": "connect as root with the PVE password (PVEFORGE_PVE_PASSWORD, else a prompt) for this run only, as bootstrap --no-ssh-key does; the connection is checked against the target's stored host key pin, else --host-key-fingerprint, else the host key is trusted on first use; required for a target that holds no SSH key"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "free-orphans",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Free orphan volumes matching a destroyed VM's naming convention (DESTRUCTIVE)",
+     "use": "free-orphans <target-id> <storage> <vmid>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "storage-name",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "safe",
+     "name": "get",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Get one storage backend's status",
+     "use": "get <target-id> <storage-name>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "storage-name",
+       "required": false
+      }
+     ],
+     "flags": [
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "safe",
+     "name": "orphans",
+     "output": {
+      "keys": [
+       {
+        "kind": "array",
+        "name": "orphans"
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "Diff claimed-vs-actual storage volumes for orphans",
+     "use": "orphans <target-id> [storage-name]"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "storage",
+       "required": true
+      },
+      {
+       "name": "content-type",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "false",
+       "name": "force",
+       "type": "bool",
+       "usage": "re-run the write even when the content type is already present"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "mutating",
+     "name": "set-content",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Ensure a storage's content list includes a content type, idempotently",
+     "use": "set-content <target-id> <storage> <content-type>"
+    }
+   ],
+   "use": "storage"
+  },
+  {
+   "name": "user",
+   "short": "Ensure PVE users (written as root over SSH)",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "userid",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "false",
+       "name": "allow-escalating-role",
+       "type": "bool",
+       "usage": "allow joining a group that holds a role conferring an escalating privilege: Permissions.Modify, User.Modify, Sys.Modify, Realm.Allocate, Sys.Console, VM.Monitor, Realm.AllocateUser, Datastore.Allocate, Mapping.Modify"
+      },
+      {
+       "name": "comment",
+       "type": "string",
+       "usage": "set the user's comment"
+      },
+      {
+       "default": "false",
+       "name": "disable",
+       "type": "bool",
+       "usage": "disable the user: it can no longer log in or use its API tokens"
+      },
+      {
+       "name": "email",
+       "type": "string",
+       "usage": "set the user's email"
+      },
+      {
+       "default": "false",
+       "name": "enable",
+       "type": "bool",
+       "usage": "enable the user"
+      },
+      {
+       "default": "[]",
+       "name": "group",
+       "type": "stringArray",
+       "usage": "add the user to this group (repeatable; membership is only added)"
+      },
+      {
+       "name": "host-key-fingerprint",
+       "type": "string",
+       "usage": "the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: for a target holding no pin, the --no-ssh-key password connection must present that key, checked before the password is sent, instead of trusting the host key on first use; for a target holding a pin it must equal that pin, or nothing is dialed. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves."
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "false",
+       "name": "no-ssh-key",
+       "type": "bool",
+       "usage": "connect as root with the PVE password (PVEFORGE_PVE_PASSWORD, else a prompt) for this run only, as bootstrap --no-ssh-key does; the connection is checked against the target's stored host key pin, else --host-key-fingerprint, else the host key is trusted on first use; required for a target that holds no SSH key"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "mutating",
+     "name": "ensure",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Create a PVE user, or bring it to the state asked for",
+     "use": "ensure <target-id> <userid>"
+    }
+   ],
+   "use": "user"
+  },
+  {
+   "flags": [
+    {
+     "default": "kv",
+     "name": "output",
+     "shorthand": "o",
+     "type": "string",
+     "usage": "output format: \"kv\" or \"json\""
+    }
+   ],
+   "mutation": "safe",
+   "name": "version",
+   "output": {
+    "keys": [
+     {
+      "kind": "string",
+      "name": "commit",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "commit_time",
+      "optional": true
+     },
+     {
+      "kind": "bool",
+      "name": "dirty",
+      "optional": true
+     },
+     {
+      "kind": "string",
+      "name": "go"
+     },
+     {
+      "kind": "string",
+      "name": "goarch"
+     },
+     {
+      "kind": "string",
+      "name": "goos"
+     },
+     {
+      "kind": "bool",
+      "name": "prerelease"
+     },
+     {
+      "kind": "bool",
+      "name": "release"
+     },
+     {
+      "kind": "number",
+      "name": "schema_version"
+     },
+     {
+      "kind": "bool",
+      "name": "stamped"
+     },
+     {
+      "kind": "bool",
+      "name": "static"
+     },
+     {
+      "kind": "bool",
+      "name": "trimpath"
+     },
+     {
+      "kind": "string",
+      "name": "version"
+     }
+    ],
+    "kind": "object"
+   },
+   "short": "Print this binary's version identity: version, commit, clean or dirty, static, Go",
+   "use": "version"
+  },
+  {
+   "name": "vm",
+   "short": "Inspect and modify VMs",
+   "subcommands": [
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "vmid",
+       "required": true
+      },
+      {
+       "name": "field=value",
+       "required": false,
+       "variadic": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "name": "host-key-fingerprint",
+       "type": "string",
+       "usage": "with --unique-tag: the target's SSH host key fingerprint as you verified it, SHA256:<base64> exactly as ssh-keygen -l -E sha256 prints it: for a target holding no pin, the --no-ssh-key password connection must present that key, checked before the password is sent, instead of trusting the host key on first use; for a target holding a pin it must equal that pin, or nothing is dialed. It must be the fingerprint of the key type pveforge's SSH client negotiates: ECDSA when the host serves one (PVE does by default), so pinning the host's ED25519 key is refused there (fail-closed); ssh-keyscan and ssh-keygen -lf list every type the host serves."
+      },
+      {
+       "name": "json",
+       "type": "string",
+       "usage": "JSON object of create parameters (values must be JSON strings)"
+      },
+      {
+       "name": "json-file",
+       "type": "string",
+       "usage": "path to a JSON file of create parameters (values must be JSON strings)"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "false",
+       "name": "no-ssh-key",
+       "type": "bool",
+       "usage": "with --unique-tag: connect as root with the PVE password (PVEFORGE_PVE_PASSWORD, else a prompt) for this run only, as bootstrap --no-ssh-key does; the connection is checked against the target's stored host key pin, else --host-key-fingerprint, else the host key is trusted on first use; required for a target that holds no SSH key"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "name": "unique-tag",
+       "type": "string",
+       "usage": "refuse the create if any VM or container in the cluster already carries this tag (one of this create's own tags); the guests are listed as root over SSH"
+      }
+     ],
+     "mutation": "mutating",
+     "name": "create",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Create a VM at an explicitly requested VMID, refusing a collision",
+     "use": "create <target-id> <vmid> [field=value ...]"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "vmid",
+       "required": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       3,
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      },
+      {
+       "default": "false",
+       "name": "yes",
+       "requiredWhen": "a destroy would be dispatched (checked after the reads)",
+       "type": "bool",
+       "usage": "confirm this irreversible destroy (required)"
+      }
+     ],
+     "mutation": "destructive",
+     "name": "destroy",
+     "output": {
+      "keys": [
+       {
+        "kind": "bool",
+        "name": "already_destroyed",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "condition",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "error",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "exitstatus",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "fix",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "inflight_type",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "inflight_upid",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "node",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "observed",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "other_node",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "outcome"
+       },
+       {
+        "kind": "string",
+        "name": "prior_exitstatus",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "prior_upid",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "privilege",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "read",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "reason",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "situation",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "stop_upid",
+        "optional": true
+       },
+       {
+        "kind": "string",
+        "name": "target"
+       },
+       {
+        "kind": "string",
+        "name": "upid",
+        "optional": true
+       },
+       {
+        "kind": "number",
+        "name": "vmid"
+       }
+      ],
+      "kind": "object"
+     },
+     "short": "Destroy a VM, with its disks, and prove it is gone",
+     "use": "destroy <target-id> <vmid>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "vmid",
+       "required": true
+      }
+     ],
+     "flags": [
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "default": "kv",
+       "name": "output",
+       "shorthand": "o",
+       "type": "string",
+       "usage": "output format: \"kv\" or \"json\""
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "safe",
+     "name": "get",
+     "output": {
+      "kind": "passthrough"
+     },
+     "short": "Get a VM's status and config",
+     "use": "get <target-id> <vmid>"
+    },
+    {
+     "args": [
+      {
+       "name": "target-id",
+       "required": true
+      },
+      {
+       "name": "vmid",
+       "required": true
+      },
+      {
+       "name": "field=value",
+       "required": false,
+       "variadic": true
+      }
+     ],
+     "exits": {
+      "codes": [
+       4
+      ]
+     },
+     "flags": [
+      {
+       "default": "[]",
+       "name": "delete",
+       "type": "stringArray",
+       "usage": "remove this config key entirely (PVE's delete parameter), rather than writing it empty; repeatable"
+      },
+      {
+       "name": "json",
+       "type": "string",
+       "usage": "JSON object of field=value pairs (values must be JSON strings, or null to delete the key as --delete does)"
+      },
+      {
+       "name": "json-file",
+       "type": "string",
+       "usage": "path to a JSON file of field=value pairs (values must be JSON strings, or null to delete the key as --delete does)"
+      },
+      {
+       "default": "0s",
+       "name": "lock-wait",
+       "type": "duration",
+       "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+      },
+      {
+       "name": "roster",
+       "type": "string",
+       "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+      }
+     ],
+     "mutation": "mutating",
+     "name": "set",
+     "output": {
+      "kind": "none"
+     },
+     "short": "Set or delete one or more VM config fields",
+     "use": "set <target-id> <vmid> [field=value ...] [--delete field ...]"
+    },
+    {
+     "name": "snapshot",
+     "short": "List, create, delete and roll back VM snapshots",
+     "subcommands": [
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "vmid",
+         "required": true
+        },
+        {
+         "name": "name",
+         "required": true
+        }
+       ],
+       "exits": {
+        "codes": [
+         3,
+         4
+        ]
+       },
+       "flags": [
+        {
+         "name": "description",
+         "type": "string",
+         "usage": "the snapshot's description"
+        },
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "default": "kv",
+         "name": "output",
+         "shorthand": "o",
+         "type": "string",
+         "usage": "output format: \"kv\" or \"json\""
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        }
+       ],
+       "mutation": "mutating",
+       "name": "create",
+       "output": {
+        "keys": [
+         {
+          "kind": "string",
+          "name": "result",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "rollback",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "snapshot"
+         },
+         {
+          "kind": "string",
+          "name": "target"
+         },
+         {
+          "kind": "number",
+          "name": "vmid"
+         },
+         {
+          "kind": "string",
+          "name": "witness",
+          "optional": true
+         }
+        ],
+        "kind": "object"
+       },
+       "short": "Create a snapshot of a VM, with its RAM state when the guest is running",
+       "use": "create <target-id> <vmid> <name>"
+      },
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "vmid",
+         "required": true
+        },
+        {
+         "name": "name",
+         "required": true,
+         "variadic": true
+        }
+       ],
+       "exits": {
+        "codes": [
+         3,
+         4
+        ]
+       },
+       "flags": [
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "default": "kv",
+         "name": "output",
+         "shorthand": "o",
+         "type": "string",
+         "usage": "output format: \"kv\" or \"json\""
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        }
+       ],
+       "mutation": "destructive",
+       "name": "delete",
+       "output": {
+        "keys": [
+         {
+          "kind": "array",
+          "name": "absent"
+         },
+         {
+          "kind": "array",
+          "name": "deleted"
+         },
+         {
+          "kind": "string",
+          "name": "target"
+         },
+         {
+          "kind": "number",
+          "name": "vmid"
+         }
+        ],
+        "kind": "object"
+       },
+       "short": "Delete one or more of a VM's snapshots, newest first",
+       "use": "delete <target-id> <vmid> <name>..."
+      },
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "vmid",
+         "required": true
+        }
+       ],
+       "flags": [
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "default": "kv",
+         "name": "output",
+         "shorthand": "o",
+         "type": "string",
+         "usage": "output format: \"kv\" or \"json\""
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        }
+       ],
+       "mutation": "safe",
+       "name": "list",
+       "output": {
+        "keys": [
+         {
+          "keys": [
+           {
+            "kind": "string",
+            "name": "description",
+            "optional": true
+           },
+           {
+            "kind": "string",
+            "name": "name"
+           },
+           {
+            "kind": "string",
+            "name": "parent",
+            "optional": true
+           },
+           {
+            "kind": "number",
+            "name": "snaptime"
+           },
+           {
+            "kind": "number",
+            "name": "vmstate"
+           }
+          ],
+          "kind": "array",
+          "name": "snapshots"
+         }
+        ],
+        "kind": "object"
+       },
+       "short": "List a VM's snapshots, oldest first",
+       "use": "list <target-id> <vmid>"
+      },
+      {
+       "args": [
+        {
+         "name": "target-id",
+         "required": true
+        },
+        {
+         "name": "vmid",
+         "required": true
+        },
+        {
+         "name": "name",
+         "required": true
+        }
+       ],
+       "exits": {
+        "codes": [
+         3,
+         4
+        ]
+       },
+       "flags": [
+        {
+         "default": "0s",
+         "name": "lock-wait",
+         "type": "duration",
+         "usage": "how long to wait for another pveforge process's lock on this object before giving up (0 = the 15m0s default; at most 1h0m0s). The default exceeds the 10m0s ceiling on waiting for a PVE task because a legitimate lock holder may be in such a wait the whole time"
+        },
+        {
+         "default": "false",
+         "name": "no-witness",
+         "type": "bool",
+         "usage": "do not run the witness command after the rollback"
+        },
+        {
+         "default": "kv",
+         "name": "output",
+         "shorthand": "o",
+         "type": "string",
+         "usage": "output format: \"kv\" or \"json\""
+        },
+        {
+         "name": "roster",
+         "type": "string",
+         "usage": "path to the roster file (overrides PVEFORGE_ROSTER and the default ./pveforge.toml)"
+        },
+        {
+         "default": "[]",
+         "name": "witness-command",
+         "type": "stringArray",
+         "usage": "the witness command to run in the guest, one argument per flag (needs --witness-marker)"
+        },
+        {
+         "name": "witness-marker",
+         "requiredWhen": "--witness-command is given",
+         "type": "string",
+         "usage": "text the witness command's output must contain"
+        },
+        {
+         "default": "2m0s",
+         "name": "witness-timeout",
+         "type": "duration",
+         "usage": "how long the witness may wait for the guest agent (at most 30m0s)"
+        }
+       ],
+       "mutation": "destructive",
+       "name": "rollback",
+       "output": {
+        "keys": [
+         {
+          "kind": "string",
+          "name": "result",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "rollback",
+          "optional": true
+         },
+         {
+          "kind": "string",
+          "name": "snapshot"
+         },
+         {
+          "kind": "string",
+          "name": "target"
+         },
+         {
+          "kind": "number",
+          "name": "vmid"
+         },
+         {
+          "kind": "string",
+          "name": "witness",
+          "optional": true
+         }
+        ],
+        "kind": "object"
+       },
+       "short": "Roll a VM back to its newest snapshot, then prove the guest is running when it is expected to be",
+       "use": "rollback <target-id> <vmid> <name>"
+      }
+     ],
+     "use": "snapshot"
+    }
+   ],
+   "use": "vm"
+  }
+ ],
+ "use": "pveforge"
+}

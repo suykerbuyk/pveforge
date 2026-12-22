@@ -61,6 +61,35 @@ func SetPassphraseCommandObserverForTests(fn func(ctx context.Context)) (restore
 	return func() { passphraseCommandObserver = orig }
 }
 
+// SetPassphraseCommandTimeoutForTests lowers the helper's deadline to d and
+// returns the function that restores the value it had on entry, so a cmd test
+// can drive the timeout refusal without sleeping 30 s. Nothing in production
+// calls it.
+func SetPassphraseCommandTimeoutForTests(d time.Duration) (restore func()) {
+	orig := passphraseCommandTimeout
+	passphraseCommandTimeout = d
+	return func() { passphraseCommandTimeout = orig }
+}
+
+// passphraseSourceObserver, when set, is called once each time a passphrase
+// resolution starts (both resolvers, ResolvePassphraseContext and
+// ResolvePassphraseForWriteContext, enter resolveFromSources first), whatever
+// source then answers: the variable, the helper, the prompt or nothing. The
+// cmd tests use it to prove a verb's "no passphrase" refusal came from the
+// resolver and not from an earlier refusal that prints the same words, and
+// that a verb that must resolve none (roster init) never starts a resolution
+// under ANY source: a witness that counted only the no-source refusal would be
+// blind to a resolver the environment variable answers.
+var passphraseSourceObserver func()
+
+// SetPassphraseSourceObserverForTests installs fn as the observer and returns
+// the function that restores the previous one. Nothing in production calls it.
+func SetPassphraseSourceObserverForTests(fn func()) (restore func()) {
+	orig := passphraseSourceObserver
+	passphraseSourceObserver = fn
+	return func() { passphraseSourceObserver = orig }
+}
+
 // Refusals of the helper path. Every message is FIXED: the helper's stdout
 // and stderr are never quoted (instrument #16), and no wrapped error is an
 // *exec.ExitError.
@@ -341,6 +370,9 @@ func finishHelper(waitErr error, out []byte) (string, error) {
 // error and never falls through to the prompt. Nothing is cached: every call
 // asks the source for the roster at path.
 func resolveFromSources(ctx context.Context, path string) (pass string, found bool, err error) {
+	if passphraseSourceObserver != nil {
+		passphraseSourceObserver()
+	}
 	envPass, haveEnv := os.LookupEnv(PassphraseEnvVar)
 	haveEnv = haveEnv && envPass != ""
 	cmdv, haveCmd := os.LookupEnv(PassphraseCommandEnvVar)

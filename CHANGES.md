@@ -90,7 +90,9 @@ commit. Everything below is relative to that source distribution (up to commit
   non-interactive); it prints the passphrase. Used when
   `PVEFORGE_ROSTER_PASSPHRASE` is not set, ahead of the prompt; a failing helper
   is a refusal, never a prompt. Removed from `exec`'s command's environment.
-  Additive in `schema diff`; no exit status changes.
+  Additive in `schema diff`. A failing helper is exit 4 on a command that
+  writes and exit 1 on a read command (see Changed below: the first version of
+  this entry left a write command's helper failure at exit 1).
 - **`pveforge network dhcp ensure <target> <iface>`** (mutating): brings one
   interface of a node to `inet dhcp` with its hostname sent, as root over SSH,
   and proves it by reading the node back. It backs up the interfaces and hosts
@@ -105,6 +107,33 @@ commit. Everything below is relative to that source distribution (up to commit
   survival of a reboot are not proven; a reboot during a revert leaves it
   half-finished (see the README). Exit 3 and 4 as for the other root-SSH writes.
   New man pages `pveforge-network-dhcp(1)` and `pveforge-network-dhcp-ensure(1)`.
+
+### Changed
+
+- **A missing, failing or WRONG roster passphrase on a command that writes now
+  exits 4, not 1.** The roster passphrase is settled before anything is written,
+  so it is a refusal ("refused before anything was written"), as it already was
+  for `bootstrap`, `exec`, `roster import-token`, `roster pin-tls` and
+  `roster rekey`. It now holds for every other command that writes and resolves
+  the passphrase: `vm create|set|destroy`, `vm snapshot create|delete|rollback`,
+  `network bridge create|destroy`, `network set`, `network dhcp ensure`,
+  `storage set-content|alloc|create|free-orphans`, `user ensure`, `group ensure`,
+  `acl grant`, `acl enable-vm-destroy`, `api post|put|delete`, and the ten
+  `harness` write commands (`build`, `golden`, `probe`, `reset`,
+  `vm destroy|shutdown|stop`, `vm snapshot create|delete|rollback`): 31 commands. A
+  script that checks for exit 1 on a missing or wrong passphrase on one of them now
+  sees 4. "Missing or failing" is no passphrase source and no terminal, a helper
+  that exits nonzero, times out, prints nothing or prints more than one line; "wrong"
+  is a roster that exists and a passphrase that does not open it (from the variable,
+  the helper or the prompt). Read commands are unchanged (exit 1), and so are a
+  corrupt or unreadable roster, a truncated secret and a target that is not in the
+  roster (exit 1 on those 31). This is under Changed and not Breaking: no exit status
+  is added to any command's set (all 31 already could exit 4) and `pveforge schema
+  diff` reports no change. Two limits: age cannot tell a corrupted wrapped-key
+  line of a secret from a wrong passphrase, so a roster damaged exactly there reports
+  a wrong passphrase (still before any write); and a roster edited by hand so that a
+  target's SSH key is sealed under another passphrase than its token is found at the
+  first SSH use and still exits 1.
 
 ### Fixed
 

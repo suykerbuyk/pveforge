@@ -1,0 +1,72 @@
+# OLD column: exit statuses MEASURED at 4f89c80 (main before the exit-4 unit) by running exit4_rows_test.go's arguments through runRoot in a scratch copy of that tree.
+# Format: row name TAB the ten scenarios in this order: nosource exit3 timeout empty twolines wrong corrupt truncated unreadable missing
+# The first five are passphrase-source failures, "wrong" a wrong passphrase, the last four failures that are not about the passphrase.
+# Do not edit by hand: the unit that recorded it is pveforge-passphrase-failure-on-write-verbs-exit-4.
+# HOW TO REPRODUCE this column (it is DATA recorded at 4f89c80, not executable evidence in this tree):
+#   1. d=$(mktemp -d) && git archive 4f89c80 | tar -x -C $d
+#   2. cp cmd/pveforge/exit4_rows_test.go $d/cmd/pveforge/   (the row/args table; it needs the helpers the tree already has:
+#      earlyRoster, cmdHelper, noLegacy, runRootArgs, newExecFixture)
+#   3. 4f89c80 has no roster.SetPassphraseCommandTimeoutForTests: in $d add to internal/roster/passphrase_command.go
+#      a 3-line setter for the helper timeout var (or drop the "timeout" scenario and keep 9 columns), and no
+#      roster.Set*ObserverForTests exist there either: the probe below must not use them.
+#   4. add $d/cmd/pveforge/zz_probe_test.go (about 20 lines): for every row of exit4AllWriteRows()+exit4ReadRows() and
+#      each of the ten scenarios below, build the row's roster, apply the scenario (nosource: no env; exit3: helper
+#      "exit 3"; timeout: helper "sleep 5" with a 300ms bound; empty: helper "exit 0"; twolines: helper "echo a; echo b";
+#      wrong: PVEFORGE_ROSTER_PASSPHRASE=definitely-wrong; corrupt/truncated/unreadable/missing: exit4Mangle with the right
+#      passphrase set), run code,_,stderr := runRootArgs(row.args(rp)...) and print "<row> <scenario> <code>".
+#   5. cd $d && go test ./cmd/pveforge -run ZZProbe -count=1  (the same probe against the working tree gives the NEW column)
+# Measured: 2026-12-21 at commit 4f89c80. The Chair independently reproduced it with its own probe on 2026-12-21:
+# 64 flips 1->4, 8 stay 4, 32 stay 1, 0 other over 104 cells (the Chair counts verb x {source, wrong}; same data).
+access inventory	1 1 1 1 1 1 1 1 1 1
+access keys	1 1 1 1 1 1 1 1 1 1
+acl enable-vm-destroy	1 1 1 1 1 1 1 1 1 1
+acl grant	1 1 1 1 1 1 1 1 1 1
+api delete	1 1 1 1 1 1 1 1 1 1
+api get	1 1 1 1 1 1 1 1 1 1
+api post	1 1 1 1 1 1 1 1 1 1
+api put	1 1 1 1 1 1 1 1 1 1
+bootstrap	4 4 4 4 4 4 4 4 4 4
+discover network	1 1 1 1 1 1 1 1 1 1
+discover node	1 1 1 1 1 1 1 1 1 1
+discover storage	1 1 1 1 1 1 1 1 1 1
+discover vm	1 1 1 1 1 1 1 1 1 1
+doctor	1 1 1 1 1 1 1 1 1 1
+exec	4 4 4 4 4 4 4 4 4 4
+group ensure	1 1 1 1 1 1 1 1 1 1
+harness build	1 1 1 1 1 1 1 1 1 1
+harness golden	1 1 1 1 1 1 1 1 1 1
+harness probe	1 1 1 1 1 1 1 1 1 1
+harness reset	1 1 1 1 1 1 1 1 1 1
+harness vm destroy	1 1 1 1 1 1 1 1 1 1
+harness vm gone	1 1 1 1 1 1 1 1 1 1
+harness vm shutdown	1 1 1 1 1 1 1 1 1 1
+harness vm snapshot create	1 1 1 1 1 1 1 1 1 1
+harness vm snapshot delete	1 1 1 1 1 1 1 1 1 1
+harness vm snapshot list	1 1 1 1 1 1 1 1 1 1
+harness vm snapshot rollback	1 1 1 1 1 1 1 1 1 1
+harness vm stop	1 1 1 1 1 1 1 1 1 1
+network bridge create	1 1 1 1 1 1 1 1 1 1
+network bridge destroy	1 1 1 1 1 1 1 1 1 1
+network dhcp ensure	1 1 1 1 1 1 1 1 1 1
+network get	1 1 1 1 1 1 1 1 1 1
+network set	1 1 1 1 1 1 1 1 1 1
+node get	1 1 1 1 1 1 1 1 1 1
+roster import-token	4 4 4 4 4 4 4 4 4 4
+roster pin-tls	4 4 4 4 4 4 4 4 4 4
+roster rekey	4 4 4 4 4 4 4 4 4 4
+storage alloc	1 1 1 1 1 1 1 1 1 1
+storage create	1 1 1 1 1 1 1 1 1 1
+storage free-orphans	1 1 1 1 1 1 1 1 1 1
+storage get	1 1 1 1 1 1 1 1 1 1
+storage orphans	1 1 1 1 1 1 1 1 1 1
+storage set-content	1 1 1 1 1 1 1 1 1 1
+user ensure	1 1 1 1 1 1 1 1 1 1
+vm create	1 1 1 1 1 1 1 1 1 1
+vm create [unique-tag]	1 1 1 1 1 1 1 1 1 1
+vm destroy	1 1 1 1 1 1 1 1 1 1
+vm get	1 1 1 1 1 1 1 1 1 1
+vm set	1 1 1 1 1 1 1 1 1 1
+vm snapshot create	1 1 1 1 1 1 1 1 1 1
+vm snapshot delete	1 1 1 1 1 1 1 1 1 1
+vm snapshot list	1 1 1 1 1 1 1 1 1 1
+vm snapshot rollback	1 1 1 1 1 1 1 1 1 1
