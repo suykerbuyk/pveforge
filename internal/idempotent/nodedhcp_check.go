@@ -229,18 +229,23 @@ const (
 	CheckPass   = "pass"
 	CheckFail   = "fail"
 	CheckUnread = "unread"
+	// CheckSkipped is e9 on a run that is not converting: it judges nothing.
+	CheckSkipped = "skipped"
 )
 
-// DHCPChecks are e1..e8, in order.
+// DHCPChecks are e1..e9, in order. e9 (the client is supervised by the node's
+// own networking.service) is judged only when DHCPWant.Unit is set, that is on
+// a run that is converting: it is never a report key of its own.
 type DHCPChecks struct {
-	E      [8]string
-	Detail [8]string
+	E      [9]string
+	Detail [9]string
 }
 
 // AllPass is true only when every check passed: an unread check is not a pass.
+// e9 may be skipped (a run that is not converting), and only e9.
 func (c DHCPChecks) AllPass() bool {
-	for _, e := range c.E {
-		if e != CheckPass {
+	for i, e := range c.E {
+		if e != CheckPass && !(i == 8 && e == CheckSkipped) {
 			return false
 		}
 	}
@@ -251,9 +256,19 @@ func (c DHCPChecks) AllPass() bool {
 func (c DHCPChecks) Failing() []string {
 	var out []string
 	for i, e := range c.E {
-		if e != CheckPass {
+		if e != CheckPass && !(i == 8 && e == CheckSkipped) {
 			out = append(out, fmt.Sprintf("e%d=%s", i+1, e))
 		}
+	}
+	return out
+}
+
+// FailingWhy is Failing with e9's detail appended when e9 is among them (e9
+// has no report key, so its reason travels in the message).
+func (c DHCPChecks) FailingWhy() string {
+	out := strings.Join(c.Failing(), ", ")
+	if e := c.E[8]; e != CheckPass && e != CheckSkipped {
+		out += "; e9: " + c.Detail[8]
 	}
 	return out
 }
@@ -264,6 +279,13 @@ type DHCPWant struct {
 	// Phase is the phase e6 expects the state file to hold for the hook's own
 	// run: applying before the commit, committed after it and at a no-op.
 	Phase string
+	// Unit asks for e9: the run converted the interface, and the client that
+	// now holds the lease must be supervised by the node's own networking.service
+	// (its cgroup path equal to the unit's ControlGroup, read in the same facts).
+	// It is false for the first read and for a no-op re-run, where a client
+	// started under an older strategy may sit in a session scope and is only
+	// reported (client_unit and one stderr notice), never failed.
+	Unit bool
 }
 
 func verdict(ok bool) string {
@@ -273,7 +295,7 @@ func verdict(ok bool) string {
 	return CheckFail
 }
 
-// EvaluateDHCP judges the facts against want, e1..e8. pre is the first read of
+// EvaluateDHCP judges the facts against want, e1..e9. pre is the first read of
 // this run (for "every other stanza unchanged" and "corosync unchanged"); nil
 // means there is nothing to compare with, and those two halves hold.
 //
@@ -392,6 +414,28 @@ func EvaluateDHCP(f, pre *DHCPFacts, w DHCPWant, p DHCPPaths) DHCPChecks {
 		pp, ps := pre.Corosync()
 		cp, cs := f.Corosync()
 		set(7, verdict(pp == cp && ps == cs), fmt.Sprintf("present %t->%t", pp, cp))
+	}
+
+	// e9: the client holding the lease is in the cgroup of the node's own
+	// networking.service. The expected path is what the node reports as the
+	// unit's ControlGroup in the SAME read (never a literal), and it must be
+	// equal, not a prefix or a descendant (Delegate=no makes one unexpected).
+	switch {
+	case !w.Unit:
+		set(8, CheckSkipped, "not judged: this run is not converting the interface")
+	default:
+		u, uok := f.NetUnit()
+		cl, cok := f.ClientUnit()
+		switch {
+		case !uok:
+			set(8, CheckUnread, "systemctl show networking.service was not read")
+		case !cok:
+			set(8, CheckUnread, "the client's cgroup was not read for one validated pid (no client, a malformed pid, a changed start time, or an unreadable probe)")
+		case u.ControlGroup() == "":
+			set(8, CheckFail, fmt.Sprintf("networking.service reports no ControlGroup (no process in it) while the client is in %q", cl))
+		default:
+			set(8, verdict(cl == u.ControlGroup()), fmt.Sprintf("client cgroup %q, networking.service ControlGroup %q", cl, u.ControlGroup()))
+		}
 	}
 	return c
 }

@@ -1,0 +1,12 @@
+Type=oneshot
+TimeoutStartUSec=infinity
+RemainAfterExit=yes
+ExecReload={ path=/opt/measure/start-fake ; argv[]=/opt/measure/start-fake reload ; ignore_errors=no ; start_time=[Tue 2026-12-22 03:05:57.536681 UTC] ; stop_time=[n/a] ; pid=1898400 ; code=(null) ; status=0/0 }
+ControlGroup=/user.slice/user-0.slice/user@0.service/app.slice/pvf-measure-net.service
+Delegate=no
+KillMode=control-group
+LoadState=loaded
+ActiveState=reloading
+FragmentPath=/opt/measure/pvf-measure-net.service
+DropInPaths=
+CanReload=yes

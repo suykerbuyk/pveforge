@@ -30,14 +30,25 @@ written), then backs up /etc/network/interfaces and /etc/hosts under
 /root/pveforge-dhcp/<run>/, arms a dead-man revert (--revert-after, default
 5m0s, at least 4m5s), installs a pveforge-owned dhclient exit hook that
 keeps the node's own-name /etc/hosts line on its lease address, rewrites the
-stanza, reloads with a detached ifreload -a, then reads the node back (e1-e8:
+stanza, reloads with `systemctl --no-block reload networking` (networking.service runs
+ifreload -a, so the DHCP client lands in that unit's cgroup and not the SSH
+session's; the reload's output is in the journal on the node: journalctl -u
+networking), waits for that reload to complete, then reads the node back (e1-e9:
 the stanza, the real dhclient with exactly ifupdown2's argv, an unexpired lease
 for the interface's address, the hostname sent, the name resolving to that
-address, the hook, PVE healthy, corosync unchanged), reads it again (stability),
+address, the hook, PVE healthy, corosync unchanged, and e9: the client inside
+networking.service's own cgroup, judged on a run that converts), reads it again (stability),
 commits under a node-side lock so the revert and the commit cannot both
 happen, proves the revert is fenced, and reads the node back once more.
 Success is reported only after that last read passes. The FQDN is the node's
 own (hostname -f), never the lease's domain-name.
+
+.PP
+A node whose networking.service cannot do that (not active, a queued job on it,
+no ExecReload, cgroup v1, a delegated or non-oneshot unit, the interface in
+EXCLUDE_INTERFACES, extra ifreload arguments) is refused before anything is
+written, exit 4. A reload not seen to complete within the verify window is exit
+3 with the dead-man revert still armed.
 
 .PP
 A cluster member whose corosync ring address sits on the interface is refused

@@ -25,6 +25,8 @@ type DHCPPaths struct {
 	StateDir     string // /var/lib/pveforge-dhcp: lock and state, root 0700, persistent
 	BackupRoot   string // /root/pveforge-dhcp: one directory per run, root 0700
 	Corosync     string // /etc/pve/corosync.conf
+	Proc         string // /proc: where the client's pid, start time and cgroup are read
+	NetDefaults  string // /etc/default/networking: what networking.service's reload reads
 }
 
 // DefaultDHCPPaths are the paths on a PVE node.
@@ -39,6 +41,8 @@ func DefaultDHCPPaths() DHCPPaths {
 		StateDir:     "/var/lib/pveforge-dhcp",
 		BackupRoot:   "/root/pveforge-dhcp",
 		Corosync:     "/etc/pve/corosync.conf",
+		Proc:         "/proc",
+		NetDefaults:  "/etc/default/networking",
 	}
 }
 

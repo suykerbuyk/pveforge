@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/suykerbuyk/pveforge/internal/netunit"
 	"github.com/suykerbuyk/pveforge/internal/sshexec"
 )
 
@@ -45,11 +46,16 @@ func RevertUnit(run string) string { return "pveforge-dhcp-revert-" + run }
 // FactsScript is the ONE read command the verb's reads go through. Every
 // probe is a section "@@begin name ... @@end name rc=N": stderr merged into the
 // body and the exit status recorded beside it, never discarded.
+//
+// The client's facts (pidstart0, exe, cmdline, cgroup, pidstart1) are read for
+// ONE pid, validated once (the pidfile's content, a plain positive integer,
+// before any path is built from it: an empty pid would make /proc//cgroup the
+// kernel's own object). Its start time (field 22 of /proc/<pid>/stat) is read
+// BEFORE and AFTER the others, so a facts set whose pid was replaced between
+// the probes is detectable (ClientUnit).
 func FactsScript(p DHCPPaths, iface string) string {
 	return fmt.Sprintf(`%s
-I=%s; HOOK=%s; STATE=%s; STATEDIR=%s; BACKUPROOT=%s; INTERFACES=%s; HOSTS=%s
-CONF=%s; COROSYNC=%s; PIDF=%s/dhclient.$I.pid; LEASEF=%s/dhclient.$I.leases
-s() { n=$1; shift; printf '@@begin %%s\n' "$n"; "$@" 2>&1; rc=$?; printf '\n@@end %%s rc=%%d\n' "$n" "$rc"; }
+%s
 s interfaces cat "$INTERFACES"
 s hostname hostname
 s hostname_f hostname -f
@@ -57,16 +63,7 @@ s hosts cat "$HOSTS"
 s getent sh -c 'getent hosts "$(hostname -f)"'
 s addr ip -4 -o addr show dev "$I"
 s link ip -o link show dev "$I"
-s pidfile cat "$PIDF"
-pid=$(cat "$PIDF" 2>/dev/null)
-case $pid in ""|*[!0-9]*|0*) pid= ;; esac
-if [ -n "$pid" ]; then
-s exe readlink "/proc/$pid/exe"
-s cmdline sh -c 'tr "\0" "\n" < "/proc/$1/cmdline"' sh "$pid"
-else
-s exe sh -c 'echo "no client: the pidfile is absent or not a pid"; exit 1'
-s cmdline sh -c 'echo "no client: the pidfile is absent or not a pid"; exit 1'
-fi
+%s
 s lease cat "$LEASEF"
 s now date +%%s
 s dhclientconf grep -n '^[[:space:]]*send[[:space:]]\{1,\}host-name' "$CONF"
@@ -83,10 +80,54 @@ s pvesh timeout 10 pvesh get /version
 s https curl -sk -m 8 -o /dev/null -w '%%{http_code}' https://localhost:8006/
 s corosync cat "$COROSYNC"
 s corosync_sha sha256sum "$COROSYNC"
-s tools sh -c 'for t in systemd-run flock ifreload setsid sha256sum timeout; do command -v "$t" || echo "MISSING $t"; done'
+s tools sh -c 'for t in systemd-run flock ifreload systemctl sha256sum timeout; do command -v "$t" || echo "MISSING $t"; done'
 s ssh sh -c 'echo "$SSH_CONNECTION"'
-`, TagFacts, q(iface), q(p.HookFile()), q(p.State()), q(p.StateDir), q(p.BackupRoot), q(p.Interfaces), q(p.Hosts),
-		q(p.DhclientConf), q(p.Corosync), q(p.PidDir), q(p.LeaseDir))
+%s`, TagFacts, factsPrelude(p, iface), factsClientSteps(), factsNetSteps())
+}
+
+// factsPrelude is the facts script's variables and its one probe function.
+func factsPrelude(p DHCPPaths, iface string) string {
+	return fmt.Sprintf(`I=%s; HOOK=%s; STATE=%s; STATEDIR=%s; BACKUPROOT=%s; INTERFACES=%s; HOSTS=%s
+CONF=%s; COROSYNC=%s; PIDF=%s/dhclient.$I.pid; LEASEF=%s/dhclient.$I.leases
+PROC=%s; NETDEF=%s
+STARTT='v=$(cat "$1/$2/stat") || exit 1; v=${v##*) }; set -- $v; shift 19 || exit 1; echo "$1"'
+NOCLIENT='echo "no client: the pidfile is absent or not a pid"; exit 1'
+s() { n=$1; shift; printf '@@begin %%s\n' "$n"; "$@" 2>&1; rc=$?; printf '\n@@end %%s rc=%%d\n' "$n" "$rc"; }`,
+		q(iface), q(p.HookFile()), q(p.State()), q(p.StateDir), q(p.BackupRoot), q(p.Interfaces), q(p.Hosts),
+		q(p.DhclientConf), q(p.Corosync), q(p.PidDir), q(p.LeaseDir), q(p.Proc), q(p.NetDefaults))
+}
+
+// factsClientSteps are the client's probes: the pidfile, then (for the ONE
+// validated pid) its start time, exe, argv, cgroup and its start time again.
+func factsClientSteps() string {
+	return `s pidfile cat "$PIDF"
+pid=$(cat "$PIDF" 2>/dev/null)
+case $pid in ""|*[!0-9]*|0*) pid= ;; esac
+if [ -n "$pid" ]; then
+s pidstart0 sh -c "$STARTT" sh "$PROC" "$pid"
+s exe readlink "$PROC/$pid/exe"
+s cmdline sh -c 'tr "\0" "\n" < "$1/$2/cmdline"' sh "$PROC" "$pid"
+s cgroup cat "$PROC/$pid/cgroup"
+s pidstart1 sh -c "$STARTT" sh "$PROC" "$pid"
+else
+s pidstart0 sh -c "$NOCLIENT"
+s exe sh -c "$NOCLIENT"
+s cmdline sh -c "$NOCLIENT"
+s cgroup sh -c "$NOCLIENT"
+s pidstart1 sh -c "$NOCLIENT"
+fi`
+}
+
+// factsNetSteps are the probes of the unit the reload goes through.
+func factsNetSteps() string {
+	return `s netunit ` + netunit.ShowCommand() + `
+s netjobs ` + netunit.JobsCommand() + `
+s selfcgroup cat "$PROC/self/cgroup"
+s netdefaults cat "$NETDEF"
+s bootid cat "$PROC/sys/kernel/random/boot_id"
+s netpkg dpkg-query -W -f='${Version}' ifupdown2
+s startnet sha256sum ` + q(netunit.StartNetworking) + `
+`
 }
 
 // hostsPattern is the sed address that selects the node's own-name lines: a
@@ -294,13 +335,23 @@ setstate %s
 `, TagRelease, q(p.Lock()), q(p.State()), q("applying:"+run+":"+iface), setStateShell(p), q("reverted:"+run+":"+iface))
 }
 
-// RenderReload detaches ifreload -a from the session (apply strategy A): the
-// command returns at once, so the session dropping when the address changes
-// cannot kill the reload, and the log is kept beside the backups. Never a
-// transient systemd-run unit: its KillMode=control-group would kill the
-// daemonised dhclient (measured, spec-r2 trap 1).
+// ReloadCommand is the one command the apply sends to make the node take the
+// new interfaces file (apply strategy B). `networking.service` is the unit that
+// brought the interfaces up at boot, so the DHCP client ifupdown2 starts lands
+// in ITS cgroup and not in the SSH session's. --no-block returns once the job
+// is queued (it says nothing about the reload's outcome: the completion
+// predicate, ReloadJudge, reads that back), so the session dropping when the
+// address changes cannot cancel it: the job belongs to the system manager.
+// Never `restart` (it runs `ifdown -a`, bouncing every interface and the
+// guests' taps), and never a fall back to a detached ifreload (the client
+// would live in a session scope again).
+const ReloadCommand = netunit.ReloadCommand
+
+// RenderReload is the apply's reload script: the tag a fake node routes on and
+// the one command. Its output goes to the journal (SyslogIdentifier=networking),
+// not to a file beside the backups.
 func RenderReload(p DHCPPaths, run string) string {
-	return fmt.Sprintf("%s\nsetsid -f sh -c 'exec ifreload -a' </dev/null >%s 2>&1\n", TagReload, q(p.RunDir(run)+"/ifreload.log"))
+	return TagReload + "\n" + ReloadCommand + "\n"
 }
 
 // RenderRevertNow runs the run's own revert.sh at once (the command's answer

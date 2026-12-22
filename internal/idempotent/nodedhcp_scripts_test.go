@@ -54,6 +54,8 @@ func newDHCPTree(t *testing.T) *dhcpTree {
 		StateDir:     filepath.Join(root, "var/lib/pveforge-dhcp"),
 		BackupRoot:   filepath.Join(root, "root/pveforge-dhcp"),
 		Corosync:     filepath.Join(root, "etc/pve/corosync.conf"),
+		Proc:         filepath.Join(root, "proc"),
+		NetDefaults:  filepath.Join(root, "etc/default/networking"),
 	}
 	for _, d := range []string{filepath.Dir(tr.P.Interfaces), tr.P.HookDir, tr.P.LeaseDir, tr.P.PidDir, tr.bin, filepath.Dir(tr.P.Corosync)} {
 		must(t, os.MkdirAll(d, 0o755))
@@ -63,6 +65,9 @@ func newDHCPTree(t *testing.T) *dhcpTree {
 	tr.write(tr.P.Lock(), "") // a node that has been through a prep: the lock file exists
 	tr.write(tr.P.Interfaces, tIfs0)
 	tr.write(tr.P.Hosts, tHosts0)
+	// a v2 node that is not running a client: the probe's own cgroup and a boot id
+	tr.write(filepath.Join(tr.P.Proc, "self/cgroup"), "0::/user.slice/user-0.slice/session-1.scope\n")
+	tr.write(filepath.Join(tr.P.Proc, "sys/kernel/random/boot_id"), "11111111-2222-3333-4444-555555555555\n")
 	stub := func(name, body string) {
 		must(t, os.WriteFile(filepath.Join(tr.bin, name), []byte("#!/bin/sh\n"+body), 0o755))
 	}
@@ -70,8 +75,15 @@ func newDHCPTree(t *testing.T) *dhcpTree {
 [ -n "$T_IFRELOAD_SLEEP" ] && sleep "$T_IFRELOAD_SLEEP"
 exit ${T_IFRELOAD_RC:-0}
 `)
+	// show and list-jobs answer from files the test model writes (the bytes of
+	// `systemctl show` come from netShowText, which is pinned to bytes measured
+	// on a real systemd: TestShowSamples_*); a missing file is an unanswered probe.
 	stub("systemctl", `echo "systemctl $*" >> "$T_LOG"
-if [ "$1" = list-units ] && [ -f "$T_UNITS" ]; then cat "$T_UNITS"; fi
+case "$1" in
+list-units) [ -f "$T_UNITS" ] && cat "$T_UNITS" ;;
+show) if [ -f "$T_NETSHOW" ]; then cat "$T_NETSHOW"; exit "$(cat "$T_NETSHOW.rc" 2>/dev/null || echo 0)"; fi; echo "Failed to connect to the system bus (stub: no show model)"; exit 1 ;;
+list-jobs) [ -f "$T_NETJOBS" ] && cat "$T_NETJOBS" ;;
+esac
 exit 0
 `)
 	stub("systemd-run", `echo "systemd-run $*" >> "$T_LOG"; exit 0
@@ -107,7 +119,8 @@ func (tr *dhcpTree) env(extra ...string) []string {
 	return append(append(os.Environ(),
 		"PATH="+tr.bin+":"+os.Getenv("PATH"),
 		"T_STATE="+tr.P.State(), "T_HOOK="+tr.P.HookFile(), "T_HOSTS="+tr.P.Hosts, "T_IFACES="+tr.P.Interfaces,
-		"T_LOG="+tr.log, "T_UNITS="+filepath.Join(tr.root, "units")), extra...)
+		"T_LOG="+tr.log, "T_UNITS="+filepath.Join(tr.root, "units"),
+		"T_NETSHOW="+filepath.Join(tr.root, "netshow"), "T_NETJOBS="+filepath.Join(tr.root, "netjobs")), extra...)
 }
 
 // run runs the script the way a node runs a command (NodeCommand: sh -c '<script>').
@@ -1008,7 +1021,9 @@ func TestFacts_NoClient_GarbageAndDeadAndMalformedPids(t *testing.T) {
 		"self":         "self\n", // /proc/self is a real object: the probe's own shell
 		"dead pid":     dead + "\n",
 	} {
-		f := newDHCPTree(t).factsWithPidfile(content, true)
+		tr := newDHCPTree(t)
+		tr.P.Proc = "/proc" // "self" and a dead pid are probed against the real /proc
+		f := tr.factsWithPidfile(content, true)
 		if argv, ok := f.ClientArgv(); ok {
 			t.Errorf("%s: a client argv %q for a pidfile that names no running client", name, argv)
 		}
@@ -1023,7 +1038,9 @@ func TestFacts_NoClient_ARunningPidIsStillRead(t *testing.T) {
 	c := exec.Command("sleep", "30")
 	must(t, c.Start())
 	t.Cleanup(func() { _ = c.Process.Kill(); _, _ = c.Process.Wait() })
-	f := newDHCPTree(t).factsWithPidfile(fmt.Sprint(c.Process.Pid)+"\n", true)
+	tr := newDHCPTree(t)
+	tr.P.Proc = "/proc" // a real running pid: the real /proc
+	f := tr.factsWithPidfile(fmt.Sprint(c.Process.Pid)+"\n", true)
 	argv, ok := f.ClientArgv()
 	if !ok || len(argv) != 2 || argv[0] != "sleep" || argv[1] != "30" {
 		t.Fatalf("argv %q ok %t: a valid running pid must be probed", argv, ok)

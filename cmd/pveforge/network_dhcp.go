@@ -67,6 +67,8 @@ type dhcpReport struct {
 	LeaseExpires        string   `json:"lease_expires,omitempty"`
 	LeaseDomain         string   `json:"lease_domain,omitempty"`
 	ClientPID           string   `json:"client_pid,omitempty"`
+	ClientUnit          string   `json:"client_unit,omitempty"`
+	ReloadStatus        *int     `json:"reload_status,omitempty"`
 	HookSHA256          string   `json:"hook_sha256,omitempty"`
 	RevertArmed         bool     `json:"revert_armed"`
 	E1                  string   `json:"e1"`
@@ -100,12 +102,16 @@ func dhcpReportOf(target string, op *idempotent.DHCPEnsure) dhcpReport {
 	rep := dhcpReport{
 		Target: target, Iface: r.Iface, Outcome: r.Outcome, Changed: r.Changed,
 		Address: r.Address, MAC: r.MAC, FQDN: r.FQDN, LeaseExpires: r.LeaseExpires, LeaseDomain: r.LeaseDomain,
-		ClientPID: r.ClientPID, HookSHA256: r.HookSHA256, RevertArmed: r.RevertArmed,
+		ClientPID: r.ClientPID, ClientUnit: r.ClientUnit, HookSHA256: r.HookSHA256, RevertArmed: r.RevertArmed,
 		E1: r.Checks[0], E2: r.Checks[1], E3: r.Checks[2], E4: r.Checks[3], E5: r.Checks[4], E6: r.Checks[5], E7: r.Checks[6], E8: r.Checks[7],
 		Stable: r.Stable, Fence: r.Fence, DNS: r.DNS, RingOnIface: r.RingOnIface, Strategy: r.Strategy, UnitsLeft: r.UnitsLeft,
 		Leftovers: r.Leftovers, BackupDir: r.BackupDir, RunID: r.RunID, RevertDeadline: r.RevertDeadline,
 		Prune: r.Prune, Rollback: r.Rollback, Recover: r.Recover, HookRemovedByRevert: r.HookRemovedByRevert,
 		State: r.State, Plan: r.Plan,
+	}
+	if r.ReloadStatusSet {
+		st := r.ReloadStatus
+		rep.ReloadStatus = &st
 	}
 	for _, p := range []*string{&rep.E1, &rep.E2, &rep.E3, &rep.E4, &rep.E5, &rep.E6, &rep.E7, &rep.E8} {
 		if *p == "" {
@@ -122,7 +128,7 @@ func (r *dhcpReport) bound() {
 			(*list)[i] = boundErrText((*list)[i])
 		}
 	}
-	for _, p := range []*string{&r.Target, &r.Iface, &r.Outcome, &r.Address, &r.MAC, &r.FQDN, &r.LeaseExpires, &r.LeaseDomain, &r.ClientPID,
+	for _, p := range []*string{&r.Target, &r.Iface, &r.Outcome, &r.Address, &r.MAC, &r.FQDN, &r.LeaseExpires, &r.LeaseDomain, &r.ClientPID, &r.ClientUnit,
 		&r.HookSHA256, &r.Stable, &r.Fence, &r.DNS, &r.Strategy, &r.BackupDir, &r.RunID, &r.RevertDeadline, &r.Prune, &r.Rollback, &r.State} {
 		*p = boundErrText(*p)
 	}
@@ -154,14 +160,24 @@ written), then backs up /etc/network/interfaces and /etc/hosts under
 /root/pveforge-dhcp/<run>/, arms a dead-man revert (--revert-after, default
 ` + idempotent.DHCPDefaultRevertAfter.String() + `, at least ` + idempotent.DHCPMinRevertAfter().String() + `), installs a pveforge-owned dhclient exit hook that
 keeps the node's own-name /etc/hosts line on its lease address, rewrites the
-stanza, reloads with a detached ifreload -a, then reads the node back (e1-e8:
+stanza, reloads with ` + "`" + idempotent.ReloadCommand + "`" + ` (networking.service runs
+ifreload -a, so the DHCP client lands in that unit's cgroup and not the SSH
+session's; the reload's output is in the journal on the node: journalctl -u
+networking), waits for that reload to complete, then reads the node back (e1-e9:
 the stanza, the real dhclient with exactly ifupdown2's argv, an unexpired lease
 for the interface's address, the hostname sent, the name resolving to that
-address, the hook, PVE healthy, corosync unchanged), reads it again (stability),
+address, the hook, PVE healthy, corosync unchanged, and e9: the client inside
+networking.service's own cgroup, judged on a run that converts), reads it again (stability),
 commits under a node-side lock so the revert and the commit cannot both
 happen, proves the revert is fenced, and reads the node back once more.
 Success is reported only after that last read passes. The FQDN is the node's
 own (hostname -f), never the lease's domain-name.
+
+A node whose networking.service cannot do that (not active, a queued job on it,
+no ExecReload, cgroup v1, a delegated or non-oneshot unit, the interface in
+EXCLUDE_INTERFACES, extra ifreload arguments) is refused before anything is
+written, exit 4. A reload not seen to complete within the verify window is exit
+3 with the dead-man revert still armed.
 
 A cluster member whose corosync ring address sits on the interface is refused
 unless --allow-ring-on-dhcp is given, and is warned about on every run, a

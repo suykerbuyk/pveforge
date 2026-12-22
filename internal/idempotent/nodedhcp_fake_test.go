@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/suykerbuyk/pveforge/internal/sshexec"
 )
 
 // fakeNode is a model of a PVE node as the verb sees it: it answers the facts
@@ -56,6 +58,19 @@ type fakeNode struct {
 	missingTool    string
 	pendingReverts int
 
+	// networking.service, the client process, and the reload's behaviour
+	net         fakeNet
+	client      clientModel
+	reloadMode  string // "", ok, fail, pending, placeholder-active, inactive-after, stale, slow, two-queued
+	reloadRC    int    // the reload command's exit status
+	reloadErr   error  // the reload command fails at the transport
+	slowReads   int
+	slowLeft    int
+	finalRec    *execRec
+	unitCGAfter string // the unit's ControlGroup once the reload ran
+	reloads     int
+	germanAfter bool // after the reload the node's ExecReload timestamps are German (HAND-WRITTEN fixture)
+
 	// the record
 	log          []string // "read:facts", "write:prep", "writefile:<path>", ...
 	factsReads   int
@@ -84,6 +99,8 @@ func newFakeNode(t *testing.T) *fakeNode {
 		clock: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC), readCost: time.Second,
 		ifaces: tIfs0, hosts: tHosts0, addr: oldAddr, preAddr: oldAddr, newAddr: oldAddr,
 		commitAt: -1,
+		net:      fakeNet{netModel: defaultNet()},
+		client:   clientModel{cg: unitCG, start: 987654}, unitCGAfter: unitCG,
 	}
 }
 
@@ -109,17 +126,15 @@ func (n *fakeNode) factsOut() string {
 	sec(&b, "getent", 0, own+" "+nodeFQDN+" "+nodeShort)
 	sec(&b, "addr", 0, fmt.Sprintf("2: %s    inet %s/24 brd 10.20.246.255 scope global %s", tIface, n.addr, tIface))
 	sec(&b, "link", 0, fmt.Sprintf("2: %s: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500\\    link/ether bc:24:11:aa:bb:cc brd ff:ff:ff:ff:ff:ff", tIface))
+	// the client's and the networking probes: the REAL script's text over the staged tree
+	b.WriteString(n.factsSubset())
 	if n.bound {
-		sec(&b, "pidfile", 0, "4242")
-		sec(&b, "exe", 0, "/usr/sbin/dhclient")
-		sec(&b, "cmdline", 0, n.argv())
 		fixed := n.leaseFixed
 		sec(&b, "lease", 0, fmt.Sprintf("lease {\n  interface \"%s\";\n  fixed-address %s;\n  option dhcp-server-identifier 10.20.246.1;\n  option domain-name \"other.example\";\n  expire 3 2026/12/16 10:00:00;\n}\n", tIface, fixed))
 	} else {
-		// No client: the pidfile is TRULY absent, and the probes' text is what
-		// the REAL script prints for that (run on an empty tree), never a
-		// hand-written failure: see TestFacts_NoClient_*.
-		b.WriteString(n.tree.noClientSections())
+		// No client: the pidfile is TRULY absent (stageNet), and the probes' text
+		// is what the REAL script prints for that, never a hand-written failure:
+		// see TestFacts_NoClient_*.
 		sec(&b, "lease", 1, "cat: no such file")
 	}
 	sec(&b, "now", 0, fmt.Sprint(n.clock.Unix()))
@@ -229,6 +244,8 @@ func (n *fakeNode) converted(run string) {
 	n.hook, n.hookExists = RenderHook(n.p, run, tIface, nodeFQDN, nodeShort), true
 	n.state = "committed:" + run + ":" + tIface
 	n.bound, n.leaseFixed = true, n.addr
+	n.net.cg, n.client.cg = unitCG, unitCG
+	n.net.rec = execRec{start: stamp(n.clock.Add(-time.Hour)), stop: stamp(n.clock.Add(-time.Hour + time.Second)), code: "exited", status: "0"}
 }
 
 func (n *fakeNode) result(out string, rc int) (NodeResult, error) {
@@ -240,6 +257,9 @@ func (n *fakeNode) Read(_ context.Context, cmd string) (NodeResult, error) {
 	case strings.Contains(cmd, TagFacts):
 		n.log = append(n.log, "read:facts")
 		n.factsReads++
+		if n.reloads > 0 {
+			n.tickReload()
+		}
 		n.clock = n.clock.Add(n.readCost)
 		if n.bound && n.dropAfterBind > 0 {
 			n.dropAfterBind--
@@ -305,11 +325,22 @@ func (n *fakeNode) Write(_ context.Context, cmd string) (NodeResult, error) {
 		return n.result("", 0)
 	case strings.Contains(cmd, TagReload):
 		n.log = append(n.log, "write:reload")
+		n.reloads++
+		if n.reloadErr != nil && errors.Is(n.reloadErr, sshexec.ErrNoCommandSent) {
+			return NodeResult{}, n.reloadErr // never sent: the node did nothing
+		}
+		if n.reloadRC != 0 {
+			return NodeResult{Stderr: "Job type reload is not applicable for unit networking.service.", ExitCode: n.reloadRC}, nil
+		}
+		n.onReload() // a transport error after the send (reloadErr) is the same reload, with a dead session
 		if !n.noBind {
 			n.bound, n.addr, n.leaseFixed = true, n.newAddr, n.newAddr
 			if n.hookExists && (strings.HasPrefix(n.state, "applying:") || strings.HasPrefix(n.state, "committed:")) {
 				n.setOwnHosts(n.newAddr)
 			}
+		}
+		if n.reloadErr != nil {
+			return NodeResult{}, n.reloadErr
 		}
 		return n.result("", 0)
 	case strings.Contains(cmd, TagCommit):

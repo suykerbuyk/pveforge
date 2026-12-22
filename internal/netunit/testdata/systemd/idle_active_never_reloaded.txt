@@ -1,0 +1,12 @@
+Type=oneshot
+TimeoutStartUSec=infinity
+RemainAfterExit=yes
+ExecReload={ path=/opt/measure/start-fake ; argv[]=/opt/measure/start-fake reload ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+ControlGroup=
+Delegate=no
+KillMode=control-group
+LoadState=loaded
+ActiveState=active
+FragmentPath=/opt/measure/pvf-measure-net.service
+DropInPaths=
+CanReload=yes

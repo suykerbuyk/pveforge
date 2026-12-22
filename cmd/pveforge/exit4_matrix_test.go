@@ -741,6 +741,53 @@ func firstDiff(path string, a, b any) string {
 	return ""
 }
 
+// insertDHCPUnitRows inserts the two rows this unit adds into the
+// `network dhcp ensure` outputs of a decoded 4f89c80 schema, at the places the
+// current table has them (the keys are sorted by name). It fails if the verb is
+// absent or a row is already there: an amendment that matched nothing, or
+// something else, would be a silent pass.
+func insertDHCPUnitRows(t *testing.T, d map[string]any) {
+	t.Helper()
+	var keys []any
+	var holder map[string]any
+	var walk func(n map[string]any, path string)
+	walk = func(n map[string]any, path string) {
+		name, _ := n["name"].(string)
+		if strings.TrimSpace(path) == "pveforge network dhcp" && name == "ensure" {
+			holder = n["output"].(map[string]any)
+			keys, _ = holder["keys"].([]any)
+		}
+		subs, _ := n["subcommands"].([]any)
+		for _, c := range subs {
+			if cm, ok := c.(map[string]any); ok {
+				walk(cm, path+" "+name)
+			}
+		}
+	}
+	walk(d, "")
+	if holder == nil {
+		t.Fatal("insertDHCPUnitRows: `network dhcp ensure` is not in the golden")
+	}
+	add := func(after, name, kind string) {
+		for _, k := range keys {
+			if k.(map[string]any)["name"] == name {
+				t.Fatalf("insertDHCPUnitRows: %s is already in the golden", name)
+			}
+		}
+		for i, k := range keys {
+			if k.(map[string]any)["name"] == after {
+				row := map[string]any{"name": name, "kind": kind, "optional": true}
+				keys = append(keys[:i+1], append([]any{row}, keys[i+1:]...)...)
+				return
+			}
+		}
+		t.Fatalf("insertDHCPUnitRows: no row %s to insert %s after", after, name)
+	}
+	add("client_pid", "client_unit", "string")
+	add("recover", "reload_status", "number")
+	holder["keys"] = keys
+}
+
 // Every stable section of `pveforge schema` (name, use, the whole subcommands
 // tree with each verb's mutation tier, flags, args, exits, globalFlags,
 // schemaVersion, exitStatuses, env, roster) equals what 4f89c80 printed, and
@@ -755,6 +802,12 @@ func TestExit4_TheSchemaIsUnchangedFrom4f89c80(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, want := schemaStable(t, []byte(out)), schemaStable(t, goldenRaw)
+	// The ONE amendment since 4f89c80: the dhcp-ensure-client-in-session-scope
+	// unit adds exactly two optional output keys to `network dhcp ensure`.
+	// The golden file itself is untouched; the amendment is applied to its
+	// decoded form, names those two rows and that verb, and nothing else, so
+	// every other row, flag, exit and tier is still compared equal.
+	insertDHCPUnitRows(t, want)
 	if len(got["subcommands"].([]any)) < 10 || got["exitStatuses"] == nil {
 		t.Fatal("the schema looks empty: the comparison would be vacuous")
 	}
@@ -771,6 +824,25 @@ func TestExit4_TheSchemaIsUnchangedFrom4f89c80(t *testing.T) {
 		t.Fatal(err)
 	}
 	old["contract"].(map[string]any)["pveforge"] = cur["contract"].(map[string]any)["pveforge"]
+	// the RAW golden against this build is additive by exactly those two keys
+	// and nothing else (the unamended comparison, so the amendment cannot hide
+	// a third change)
+	rawB, _ := json.Marshal(old)
+	rawDir := t.TempDir()
+	rop, rnp := filepath.Join(rawDir, "old.json"), filepath.Join(rawDir, "new.json")
+	if err := os.WriteFile(rop, rawB, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rnp, []byte(out), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rcode, rout, rerr := runRootArgs("schema", "diff", rop, rnp)
+	if rcode != 0 || !strings.Contains(rout, "verdict=additive") || !strings.Contains(rout, "additive=2") ||
+		!strings.Contains(rout, "breaking=0") || !strings.Contains(rout, "incomparable=0") || !strings.Contains(rout, "informational=0") ||
+		!strings.Contains(rout, "network dhcp ensure .client_unit") || !strings.Contains(rout, "network dhcp ensure .reload_status") {
+		t.Errorf("raw golden vs this build: exit %d, out %q, err %q; want verdict=additive, exactly the two keys client_unit and reload_status", rcode, rout, rerr)
+	}
+	insertDHCPUnitRows(t, old)
 	oldB, _ := json.Marshal(old)
 	dir := t.TempDir()
 	op, np := filepath.Join(dir, "old.json"), filepath.Join(dir, "new.json")

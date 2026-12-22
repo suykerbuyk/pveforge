@@ -11,8 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/suykerbuyk/pveforge/internal/netunit"
 	"github.com/suykerbuyk/pveforge/internal/sshexec"
 )
+
+// StrategyReloadNetworking is the report's `strategy` value: the apply goes
+// through `systemctl --no-block reload networking` (ReloadCommand).
+const StrategyReloadNetworking = "systemctl-reload-networking"
 
 // DHCPEnsure is the Op behind `pveforge network dhcp ensure`: it brings one
 // interface of a node to DHCP, with the node's hostname sent and PVE healthy,
@@ -71,6 +76,9 @@ type DHCPEnsure struct {
 	run      string // this run's id, once chosen
 	reserved bool   // the node-wide state holds applying:<run>:<iface> for this run
 	preState string // the state text Preflight read, "" when there was none
+
+	baseline    netunit.Baseline // networking.service's last ExecReload start, read before the reload was sent
+	manyReloads bool             // list-jobs showed more than one networking job while waiting
 }
 
 // NodeResult is one remote command's outcome.
@@ -95,12 +103,18 @@ type NodeShell interface {
 type DHCPReport struct {
 	Iface, Outcome, Address, MAC, FQDN, LeaseExpires, LeaseDomain, ClientPID string
 	HookSHA256, RunID, BackupDir, RevertDeadline, Strategy, State            string
-	Checks                                                                   [8]string
-	CheckDetail                                                              [8]string
+	Checks                                                                   [9]string // e1..e8 are report keys; e9 is not (its reason travels in the message)
+	CheckDetail                                                              [9]string
 	Stable, Fence, DNS, Prune, Rollback                                      string
-	UnitsLeft                                                                int
-	Changed, RevertArmed, HookRemovedByRevert                                bool
-	Leftovers, RingOnIface, Warnings, Recover, Plan                          []string
+	// ClientUnit is the cgroup path of the validated client pid ("" when it was
+	// not read). ReloadStatus is the exit status of the completed ExecReload
+	// record this run accepted (ReloadStatusSet false when none was observed).
+	ClientUnit                                      string
+	ReloadStatus                                    int
+	ReloadStatusSet                                 bool
+	UnitsLeft                                       int
+	Changed, RevertArmed, HookRemovedByRevert       bool
+	Leftovers, RingOnIface, Warnings, Recover, Plan []string
 }
 
 // DHCPError is the Op's error. Unknown marks a change that was sent and whose
@@ -183,7 +197,25 @@ func (op *DHCPEnsure) Read(ctx context.Context) (string, error) {
 	ck := EvaluateDHCP(f, nil, op.want, op.paths())
 	op.Report.Checks, op.Report.CheckDetail = ck.E, ck.Detail
 	op.satisfy = op.wantErr == nil && ck.AllPass() && len(f.Units()) == 0
+	if op.satisfy {
+		op.noteUnsupervisedClient(f)
+	}
 	return strings.Join(append([]string{"iface=" + op.Iface}, ck.Failing()...), " "), nil
+}
+
+// noteUnsupervisedClient is the no-op re-run's report-only finding: a client
+// that is not in networking.service's cgroup (one an older strategy left in an
+// SSH session's scope) is reported once, on stderr, and nothing is written or
+// failed: moving it would take an ifdown/ifup, which this verb does not do.
+func (op *DHCPEnsure) noteUnsupervisedClient(f *DHCPFacts) {
+	cl, cok := f.ClientUnit()
+	u, uok := f.NetUnit()
+	if !cok || !uok || cl == u.ControlGroup() {
+		return
+	}
+	op.Report.Warnings = append(op.Report.Warnings, fmt.Sprintf(
+		"the DHCP client of %s is in the cgroup %q, not networking.service's (%q): it is not supervised by a system unit and depends on that scope not being torn down; nothing was changed, and moving it needs an ifdown/ifup of %s, which this verb does not do",
+		op.Iface, cl, u.ControlGroup(), op.Iface))
 }
 
 // Satisfied is whether Read found the node already converted, proven: all of
@@ -229,7 +261,8 @@ func (op *DHCPEnsure) settle(f *DHCPFacts) {
 
 func (op *DHCPEnsure) report(f *DHCPFacts) {
 	r := &op.Report
-	r.Iface, r.FQDN, r.Address, r.MAC, r.Strategy = op.Iface, op.want.FQDN, f.Addr(), f.MAC(), "detached-ifreload"
+	r.Iface, r.FQDN, r.Address, r.MAC, r.Strategy = op.Iface, op.want.FQDN, f.Addr(), f.MAC(), StrategyReloadNetworking
+	r.ClientUnit, _ = f.ClientUnit()
 	r.ClientPID, r.LeaseDomain = f.ClientPID(), f.LeaseDomain()
 	if l, ok := f.Lease(op.Iface); ok && !l.Expire.IsZero() {
 		r.LeaseExpires = l.Expire.Format(time.RFC3339)
@@ -355,6 +388,9 @@ func (op *DHCPEnsure) Preflight(ctx context.Context) error {
 		return err
 	}
 	if err := CheckRing(op.Report.RingOnIface, op.AllowRing, op.Iface); err != nil {
+		return err
+	}
+	if err := CheckNetworkingUnit(f, op.Iface); err != nil {
 		return err
 	}
 	if op.ReserveInPreflight {
@@ -525,8 +561,8 @@ func (op *DHCPEnsure) PlanLines() []string {
 		fmt.Sprintf("arm a dead-man revert in %s", op.RevertAfter),
 		fmt.Sprintf("install the hosts hook %s", p.HookFile()),
 		fmt.Sprintf("rewrite %s: iface %s becomes 'inet dhcp' (address, netmask and gateway removed; nothing else changes)", p.Interfaces, op.Iface),
-		"reload the interfaces with a detached ifreload -a",
-		"read the node back (e1-e8), a stability pass, commit under the node lock, fence the revert, read it back again",
+		fmt.Sprintf("reload the interfaces with `%s` (networking.service runs ifreload -a, so the DHCP client lands in its cgroup, not the SSH session's; its output goes to the journal: journalctl -u networking), then wait for that reload to complete", ReloadCommand),
+		"read the node back (e1-e9), a stability pass, commit under the node lock, fence the revert, read it back again",
 	}
 }
 
@@ -613,8 +649,13 @@ func (op *DHCPEnsure) Apply(ctx context.Context) error {
 	op.armedAt = op.now()
 	r.RevertArmed = true
 	r.RevertDeadline = op.armedAt.Add(op.RevertAfter).UTC().Format(time.RFC3339)
-	armed := func(err error) error {
-		return fmt.Errorf("%w; the dead-man revert is armed and restores the pre-apply state at %s", err, r.RevertDeadline)
+	armed := op.armedErr
+	// The ExecReload record is read BEFORE anything live changes: the reload's
+	// completion is judged against it (netunit.Judge), and a unit that is no longer
+	// fit (not active, a job queued since the plan pass) is a definite failure
+	// with nothing live touched.
+	if err := op.recordBaseline(actx); err != nil {
+		return armed(err)
 	}
 
 	// 3. the hook (the state was reserved first, so a hook of this run exists only
@@ -628,15 +669,89 @@ func (op *DHCPEnsure) Apply(ctx context.Context) error {
 	if res, err := op.Shell.Write(actx, NodeCommand(RenderReload(p, run))); err != nil {
 		// The session may drop here when the address changes. Only a command
 		// that was never sent is a definite failure; anything else is read
-		// back below.
+		// back below. A rc 0 only means the job was queued (--no-block): the
+		// completion is waited for in verify.
 		if errors.Is(err, sshexec.ErrNoCommandSent) {
+			r.Recover = op.recoverLines(run)
 			return armed(fmt.Errorf("reload the interfaces: %w", err))
 		}
 	} else if res.ExitCode != 0 {
+		r.Recover = op.recoverLines(run)
 		return armed(fmt.Errorf("reload the interfaces: exited %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr)))
 	}
 	r.Changed = true
 	return op.verify(ctx, run)
+}
+
+// armedErr names the armed dead-man revert in a failure: from the arm on, a
+// definite failure leaves the node to the timer, which restores the pre-apply
+// state at the deadline.
+func (op *DHCPEnsure) armedErr(err error) error {
+	return fmt.Errorf("%w; the dead-man revert is armed and restores the pre-apply state at %s", err, op.Report.RevertDeadline)
+}
+
+// recordBaseline reads the node once more, immediately before the reload is
+// sent, and records networking.service's ExecReload start_time (the completion
+// predicate accepts only a reload that started after it). It refuses a unit
+// that is not fit now: the plan pass's judgement may be minutes old.
+func (op *DHCPEnsure) recordBaseline(ctx context.Context) error {
+	f, err := op.factsRead(ctx)
+	if err != nil {
+		return fmt.Errorf("read networking.service before the reload: %w (the reload was not sent)", err)
+	}
+	if err := CheckNetworkingUnit(f, op.Iface); err != nil {
+		return fmt.Errorf("%w (re-read just before the reload; the reload was not sent)", err)
+	}
+	u, _ := f.NetUnit()
+	op.baseline = netunit.BaselineOf(u)
+	return nil
+}
+
+// awaitReload is the completion wait of the apply's reload (AC-A11), run in the
+// verify window (DHCPPhaseReconnect), not the apply budget: --no-block returned
+// when the job was queued. It reads the node until a reload that started after
+// the baseline has ended (netunit.Judge) or `until` passes.
+//   - done (exit 0, unit active): nil; the status is reported as reload_status;
+//   - failed: a failure with the revert armed;
+//   - still pending when the window ends: outcome unknown (exit 3) with the
+//     dead-man timer STILL ARMED, and no abort: reverting now would run
+//     revert.sh (ifreload -a) while a networking reload may still be in flight.
+func (op *DHCPEnsure) awaitReload(ctx context.Context, run string, until time.Time) error {
+	r := &op.Report
+	last := "no read of networking.service succeeded"
+	for {
+		if f, err := op.factsRead(ctx); err != nil {
+			_ = op.Shell.Redial(ctx)
+			last = fmt.Sprintf("the node could not be read (%v)", err)
+		} else if u, ok := f.NetUnit(); !ok {
+			last = "networking.service could not be read"
+		} else {
+			if jobs := f.sec("netjobs"); jobs.OK() && strings.Count(jobs.Text(), NetworkingUnit) > 1 {
+				op.manyReloads = true
+			}
+			v, status, why := netunit.Judge(u, op.baseline)
+			last = why
+			switch v {
+			case netunit.Done:
+				r.ReloadStatus, r.ReloadStatusSet = status, true
+				if op.manyReloads {
+					r.Warnings = append(r.Warnings, "more than one reload of networking.service was queued while this run waited: reload_status is the unit's record of the LAST reload and cannot be attributed to the reload this run sent; this notice is not exhaustive (reloads that both finish between two reads leave no trace); the e1-e9 read-back is the independent proof of the outcome")
+				}
+				return nil
+			case netunit.Failed:
+				rec := u.Reload()
+				r.ReloadStatus, r.ReloadStatusSet = status, rec.StopSet && rec.StatusOK
+				r.Recover = op.recoverLines(run)
+				return op.armedErr(failErr("the reload of networking did not complete successfully: %s", why))
+			}
+		}
+		if !op.now().Before(until) || ctx.Err() != nil {
+			r.Outcome = "unknown"
+			r.Recover = op.recoverLines(run)
+			return unknownErr("the networking reload was not seen to complete within %s (%s): it may still be running, so nothing is reverted now; the dead-man timer stays armed and restores the pre-apply state at %s unless you confirm the node is converted and stop it", DHCPPhaseReconnect, last, r.RevertDeadline)
+		}
+		op.sleep(ctx, 3*time.Second)
+	}
 }
 
 // settleReads reads the node until every check passes or the window closes.
@@ -652,7 +767,7 @@ func (op *DHCPEnsure) settleReads(ctx context.Context, run, phase string, window
 			_ = op.Shell.Redial(ctx)
 		} else {
 			w := op.want
-			w.Phase = phase
+			w.Phase, w.Unit = phase, true
 			last, ck = f, EvaluateDHCP(f, op.pre, w, op.paths())
 			if ck.AllPass() {
 				return last, ck, true
@@ -686,6 +801,7 @@ func (op *DHCPEnsure) record(f *DHCPFacts, ck DHCPChecks) {
 	r.Checks, r.CheckDetail = ck.E, ck.Detail
 	if f != nil {
 		r.Address, r.MAC, r.ClientPID, r.LeaseDomain = f.Addr(), f.MAC(), f.ClientPID(), f.LeaseDomain()
+		r.ClientUnit, _ = f.ClientUnit()
 		if l, ok := f.Lease(op.Iface); ok && !l.Expire.IsZero() {
 			r.LeaseExpires = l.Expire.Format(time.RFC3339)
 		}
@@ -701,8 +817,18 @@ func (op *DHCPEnsure) recoverLines(run string) []string {
 		fmt.Sprintf("on the node, as root: %s --force (it also resumes a revert that stopped part-way)", p.RevertScript(run)),
 		fmt.Sprintf("or by hand, in this order: printf 'reverting:%s:%s\\n' > %s; rm -f %s; cp -p %s/hosts %s; cp -p %s/interfaces %s; ifreload -a; printf 'reverted:%s:%s\\n' > %s (under flock %s)",
 			run, op.Iface, p.State(), p.HookFile(), p.RunDir(run), p.Hosts, p.RunDir(run), p.Interfaces, run, op.Iface, p.State(), p.Lock()),
+		fmt.Sprintf("what the reload did: on the node, `journalctl -u networking --since %s` (its output is in the journal, not in a file), and `systemctl show networking -p ExecReload` for its status and times", op.journalSince()),
 		fmt.Sprintf("find the node: its old address, then its name (best effort: DNS may be stale), then by MAC %s (ping first, then ip neigh show <address>)", op.Report.MAC),
 	}
+}
+
+// journalSince is the --since of the journal pointer: when this run armed its
+// revert (just before the reload), on the operator's clock, in UTC.
+func (op *DHCPEnsure) journalSince() string {
+	if op.armedAt.IsZero() {
+		return "'1 hour ago'"
+	}
+	return "'" + op.armedAt.UTC().Format("2006-01-02 15:04:05") + " UTC'"
 }
 
 // verify is the post-apply phase: read back, stability, commit, fence, final.
@@ -711,7 +837,13 @@ func (op *DHCPEnsure) verify(ctx context.Context, run string) error {
 	vctx, cancel := context.WithTimeout(ctx, DHCPPhaseReconnect+DHCPPhaseRead+DHCPPhaseStable+DHCPPhaseCommit+DHCPPhaseRead)
 	defer cancel()
 
-	f1, ck, ok := op.settleReads(vctx, run, DHCPApplying, DHCPPhaseReconnect)
+	// The reload was only QUEUED (--no-block): wait for it, inside this window,
+	// before the node is judged; what is left of the window is the settle's.
+	until := op.now().Add(DHCPPhaseReconnect)
+	if err := op.awaitReload(vctx, run, until); err != nil {
+		return err
+	}
+	f1, ck, ok := op.settleReads(vctx, run, DHCPApplying, until.Sub(op.now()))
 	op.record(f1, ck)
 	if f1 == nil {
 		r.Outcome = "unknown"
@@ -719,7 +851,7 @@ func (op *DHCPEnsure) verify(ctx context.Context, run string) error {
 		return unknownErr("no read-back of %s was obtained within %s of the reload (the session did not return): the node may be on its new lease or reverted; the dead-man revert fires at %s", op.Iface, DHCPPhaseReconnect, r.RevertDeadline)
 	}
 	if !ok {
-		return op.abort(vctx, run, fmt.Sprintf("the read-back does not show the node converted (%s)", strings.Join(ck.Failing(), ", ")))
+		return op.abort(vctx, run, fmt.Sprintf("the read-back does not show the node converted (%s)", ck.FailingWhy()))
 	}
 
 	// F1: one more read; the address, the lease and the hosts line must agree.
@@ -772,7 +904,7 @@ func (op *DHCPEnsure) verify(ctx context.Context, run string) error {
 		return unknownErr("the final read-back could not be made (%v): the change is committed and the revert is fenced, so no automatic rollback happens", err)
 	}
 	w := op.want
-	w.Phase = DHCPCommitted
+	w.Phase, w.Unit = DHCPCommitted, true
 	fck := EvaluateDHCP(ff, op.pre, w, op.paths())
 	op.final = ff
 	op.record(ff, fck)
@@ -783,7 +915,7 @@ func (op *DHCPEnsure) verify(ctx context.Context, run string) error {
 	if !FinalOK(fck, r.Fence == "committed") {
 		r.Outcome, r.Rollback = "converted_unverified", "none"
 		r.Recover = op.recoverLines(run)
-		return failErr("the final read-back does not show the node converted (%s; fence %s): no automatic rollback happens", strings.Join(fck.Failing(), ", "), r.Fence)
+		return failErr("the final read-back does not show the node converted (%s; fence %s): no automatic rollback happens", fck.FailingWhy(), r.Fence)
 	}
 	r.Outcome = "converted"
 	op.dns(ctx)

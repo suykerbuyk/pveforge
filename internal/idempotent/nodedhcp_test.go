@@ -163,7 +163,7 @@ func TestSameMoment_Direct(t *testing.T) {
 func TestEnsure_StabilityMismatchReverts(t *testing.T) {
 	n := newFakeNode(t)
 	n.newAddr = "10.20.246.77"
-	n.flipOnRead = 2 // the first read after the reload passes; the second sees another address
+	n.flipOnRead = 3 // the completion wait reads once, the first settle read passes; the next sees another address
 	op := n.op()
 	_, err := ensure(bg, op)
 	if err == nil || op.Report.Outcome != "reverted" || op.Report.Stable != CheckFail {
@@ -630,7 +630,7 @@ func TestEnsure_E2RejectsAnExtraClientFlagAfterTheChange(t *testing.T) {
 // ---- the checks: unread is not pass; each check can fail on its own ----
 
 func TestEvaluateDHCP_EachCheckFailsAlone_UnreadIsNotAPass(t *testing.T) {
-	want := DHCPWant{Iface: tIface, FQDN: nodeFQDN, Short: nodeShort, Phase: DHCPCommitted}
+	want := DHCPWant{Iface: tIface, FQDN: nodeFQDN, Short: nodeShort, Phase: DHCPCommitted, Unit: true}
 	mkn := func() *fakeNode { n := newFakeNode(t); n.converted(tRun); return n }
 	g := mkn()
 	good := EvaluateDHCP(g.asFacts(), nil, want, g.p)

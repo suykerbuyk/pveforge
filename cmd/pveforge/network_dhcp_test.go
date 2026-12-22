@@ -12,6 +12,7 @@ import (
 
 	"github.com/suykerbuyk/pveforge/internal/idempotent"
 	"github.com/suykerbuyk/pveforge/internal/lock"
+	"github.com/suykerbuyk/pveforge/internal/netunit"
 	"github.com/suykerbuyk/pveforge/internal/pvefake"
 	"github.com/suykerbuyk/pveforge/internal/roster"
 )
@@ -41,8 +42,10 @@ type dhcpNode struct {
 	dropReserve     bool   // the reserve's reply is lost: a transport failure after the send
 	raceOnReserve   string // set to a state another process wrote between our read and our reserve
 	refusedReserves int
-	createdOnRefuse bool     // the refused reserve had to create the state directory
-	cmds            []string // every command, in order
+	createdOnRefuse bool              // the refused reserve had to create the state directory
+	cmds            []string          // every command, in order
+	reloaded        bool              // the reload ran: networking.service holds a completed ExecReload record and the client
+	netProps        map[string]string // overrides of the unit's properties (a refusal)
 	files           map[string]string
 }
 
@@ -57,6 +60,36 @@ const (
 
 func newDHCPNode() *dhcpNode {
 	return &dhcpNode{p: idempotent.DefaultDHCPPaths(), ifaces: cIfs0, hosts: cHost0, addr: cAddr, files: map[string]string{}}
+}
+
+const cUnitCG = "/system.slice/networking.service"
+
+// netShow is networking.service as the node answers `systemctl show`: every
+// property netunit asks for (netunit.Props, so a property added there is served
+// here), an idle oneshot before the reload and, after it, a completed ExecReload
+// record and the client in the unit's cgroup.
+func (n *dhcpNode) netShow() string {
+	rec := "{ path=/x ; argv[]=/x reload ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
+	cg := ""
+	if n.reloaded {
+		rec = "{ path=/x ; argv[]=/x reload ; ignore_errors=no ; start_time=[Sun 2026-12-13 10:00:05.000000 UTC] ; stop_time=[Sun 2026-12-13 10:00:06.000000 UTC] ; pid=1 ; code=exited ; status=0 }"
+		cg = cUnitCG
+	}
+	vals := map[string]string{"LoadState": "loaded", "ActiveState": "active", "Type": "oneshot", "RemainAfterExit": "yes",
+		"ExecReload": rec, "CanReload": "yes", "KillMode": "control-group", "Delegate": "no", "ControlGroup": cg,
+		"FragmentPath": "/lib/systemd/system/networking.service", "DropInPaths": "", "TimeoutStartUSec": "infinity"}
+	for k, v := range n.netProps {
+		vals[k] = v
+	}
+	var b strings.Builder
+	for _, p := range netunit.Props {
+		v, ok := vals[p]
+		if !ok {
+			panic("dhcpNode: no value for the property " + p)
+		}
+		fmt.Fprintf(&b, "%s=%s\n", p, v)
+	}
+	return b.String()
 }
 
 func dsec(b *strings.Builder, name string, rc int, body string) {
@@ -77,8 +110,11 @@ func (n *dhcpNode) facts() string {
 	dsec(&b, "link", 0, "2: vmbr0: <UP>\\    link/ether bc:24:11:aa:bb:cc brd ff:ff:ff:ff:ff:ff")
 	if n.bound {
 		dsec(&b, "pidfile", 0, "4242")
+		dsec(&b, "pidstart0", 0, "987654")
 		dsec(&b, "exe", 0, "/usr/sbin/dhclient")
 		dsec(&b, "cmdline", 0, strings.Join([]string{"/sbin/dhclient", "-pf", n.p.PidDir + "/dhclient.vmbr0.pid", "-lf", n.p.LeaseDir + "/dhclient.vmbr0.leases", "vmbr0"}, "\n"))
+		dsec(&b, "cgroup", 0, "0::"+cUnitCG)
+		dsec(&b, "pidstart1", 0, "987654")
 		dsec(&b, "lease", 0, "lease {\n  interface \"vmbr0\";\n  fixed-address "+n.addr+";\n  option dhcp-server-identifier 10.20.246.1;\n  expire 3 2026/12/16 10:00:00;\n}\n")
 	} else {
 		// as the real script prints them for an absent pidfile (idempotent's
@@ -86,6 +122,9 @@ func (n *dhcpNode) facts() string {
 		dsec(&b, "pidfile", 1, "cat: no such file")
 		dsec(&b, "exe", 1, "no client: the pidfile is absent or not a pid")
 		dsec(&b, "cmdline", 1, "no client: the pidfile is absent or not a pid")
+		dsec(&b, "cgroup", 1, "no client: the pidfile is absent or not a pid")
+		dsec(&b, "pidstart0", 1, "no client: the pidfile is absent or not a pid")
+		dsec(&b, "pidstart1", 1, "no client: the pidfile is absent or not a pid")
 		dsec(&b, "lease", 1, "cat: no such file")
 	}
 	dsec(&b, "now", 0, fmt.Sprint(time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC).Unix()))
@@ -124,6 +163,13 @@ func (n *dhcpNode) facts() string {
 	}
 	dsec(&b, "tools", 0, "")
 	dsec(&b, "ssh", 0, "10.0.0.9 5555 "+cAddr+" 22")
+	dsec(&b, "netunit", 0, n.netShow())
+	dsec(&b, "netjobs", 0, "")
+	dsec(&b, "selfcgroup", 0, "0::/user.slice/user-0.slice/session-1.scope")
+	dsec(&b, "netdefaults", 1, "cat: /etc/default/networking: No such file or directory")
+	dsec(&b, "bootid", 0, "11111111-2222-3333-4444-555555555555")
+	dsec(&b, "netpkg", 0, "4.0.0")
+	dsec(&b, "startnet", 0, "x  "+netunit.StartNetworking)
 	return b.String()
 }
 
@@ -192,6 +238,7 @@ func (n *dhcpNode) exec(cmd string) (string, string, int) {
 			n.state = "reverted:" + cRun + ":vmbr0"
 		}
 	case strings.Contains(cmd, idempotent.TagReload):
+		n.reloaded = true
 		if !n.noBind {
 			n.bound = true
 		}
@@ -226,7 +273,7 @@ func (n *dhcpNode) writes() []string {
 func (n *dhcpNode) converted() *dhcpNode {
 	n.ifaces, _ = idempotent.ConvertInterfaces(cIfs0, "vmbr0")
 	n.hook, n.hookOK = idempotent.RenderHook(n.p, cRun, "vmbr0", cFQDN, cShort), true
-	n.state, n.bound = "committed:"+cRun+":vmbr0", true
+	n.state, n.bound, n.reloaded = "committed:"+cRun+":vmbr0", true, true
 	return n
 }
 
@@ -269,7 +316,8 @@ func TestDHCPEnsure_ConvertsAndProves(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d\nstdout %q\nstderr %q", code, out, errOut)
 	}
-	for _, w := range []string{"outcome=converted", "changed=true", "fence=committed", "stable=pass", "e1=pass", "e8=pass", "run_id=" + cRun} {
+	for _, w := range []string{"outcome=converted", "changed=true", "fence=committed", "stable=pass", "e1=pass", "e8=pass", "run_id=" + cRun,
+		"strategy=systemctl-reload-networking", "reload_status=0", "client_unit=" + cUnitCG} {
 		if !strings.Contains(out, w) {
 			t.Errorf("stdout lacks %q:\n%s", w, out)
 		}
@@ -449,5 +497,41 @@ func TestDHCPEnsure_ReserveReplyLostIsExit3(t *testing.T) {
 	code, _, errOut := runRootArgs("network", "dhcp", "ensure", "--roster", path, "--yes", "qa-pve-01", "vmbr0")
 	if code != 3 {
 		t.Errorf("exit %d\n%s", code, errOut)
+	}
+}
+
+// the node cannot do `systemctl --no-block reload networking`: a refusal, exit
+// 4, before ANY write (the reserve included); the message names the property.
+func TestDHCPEnsure_APlanPassRefusalIsExit4WithNothingWritten(t *testing.T) {
+	n := newDHCPNode()
+	n.netProps = map[string]string{"KillMode": "process"}
+	path, _ := dhcpSetup(t, n)
+	code, out, errOut := runRootArgs("network", "dhcp", "ensure", "--roster", path, "--yes", "qa-pve-01", "vmbr0")
+	if code != 4 || len(n.writes()) != 0 || !strings.Contains(errOut, "KillMode=process") {
+		t.Errorf("exit %d writes %d\nstdout %q\nstderr %q", code, len(n.writes()), out, errOut)
+	}
+}
+
+// --dry-run prints the new strategy's plan line and writes nothing
+func TestDHCPEnsure_DryRunPlanNamesTheReloadStrategy(t *testing.T) {
+	n := newDHCPNode()
+	path, _ := dhcpSetup(t, n)
+	code, out, errOut := runRootArgs("network", "dhcp", "ensure", "--roster", path, "--dry-run", "qa-pve-01", "vmbr0")
+	if code != 0 || len(n.writes()) != 0 || !strings.Contains(out, "systemctl --no-block reload networking") || strings.Contains(out, "detached ifreload") {
+		t.Errorf("exit %d writes %d\nstdout %q\nstderr %q", code, len(n.writes()), out, errOut)
+	}
+}
+
+// the two additive report keys: absent when not read, present and typed when read
+func TestDHCPEnsure_ReportKeysReloadStatusAndClientUnit(t *testing.T) {
+	r := dhcpReportOf("t", &idempotent.DHCPEnsure{})
+	if r.ReloadStatus != nil || r.ClientUnit != "" {
+		t.Errorf("unread keys are present: %+v %q", r.ReloadStatus, r.ClientUnit)
+	}
+	op := &idempotent.DHCPEnsure{}
+	op.Report.ReloadStatusSet, op.Report.ReloadStatus, op.Report.ClientUnit = true, 0, "/system.slice/networking.service"
+	r = dhcpReportOf("t", op)
+	if r.ReloadStatus == nil || *r.ReloadStatus != 0 || r.ClientUnit != "/system.slice/networking.service" {
+		t.Errorf("status 0 must be reported as 0, not dropped: %+v %q", r.ReloadStatus, r.ClientUnit)
 	}
 }

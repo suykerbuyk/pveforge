@@ -110,6 +110,26 @@ commit. Everything below is relative to that source distribution (up to commit
 
 ### Changed
 
+- **`network dhcp ensure` applies the new interface with `systemctl --no-block
+  reload networking`, not a detached `setsid -f ifreload -a`.** networking.service
+  runs `ifreload -a` itself, so the DHCP client it starts lives in that unit's
+  cgroup instead of the SSH session's scope, which the end of the session could
+  tear down. The report's `strategy` value is now `systemctl-reload-networking`
+  (was `detached-ifreload`). The reload's output is in the node's journal
+  (`journalctl -u networking --since <run start>`), no longer in
+  `ifreload.log`. A node whose networking.service cannot do this (not active, a
+  queued job on it, no reload command, cgroup v1, a delegated or non-oneshot
+  unit, the interface in `EXCLUDE_INTERFACES`, extra `ifreload` arguments) is
+  now refused before anything is written (exit 4); a node that was converted
+  before is not. A reload not seen to complete in the 90 s verify window is exit
+  3 with the dead-man revert still armed. The read-back has a ninth check, e9
+  (the client's cgroup equals the unit's), judged only on a run that converts;
+  it is not a report key. The node's `systemctl show` and `list-jobs` reads are
+  pinned to `LC_ALL=C`; supported: systemd >= 247 (`--timestamp=us+utc`) with
+  C-locale timestamps, anything else is refused in the plan pass. `reload_status`
+  is the unit's record of the LAST reload and is not attributable to the reload
+  this run sent when others ran alongside.
+
 - **A missing, failing or WRONG roster passphrase on a command that writes now
   exits 4, not 1.** The roster passphrase is settled before anything is written,
   so it is a refusal ("refused before anything was written"), as it already was
@@ -149,6 +169,10 @@ commit. Everything below is relative to that source distribution (up to commit
 
 ### Contract
 
+- Additive: `network dhcp ensure` reports two more optional keys,
+  `reload_status` (number, the exit status of the completed reload) and
+  `client_unit` (string, the client's cgroup path). Its `strategy` value changed
+  (see Changed); no key was removed or retyped.
 - Additive: a new verb `network dhcp ensure` (mutating; exits 3 and 4), a new
   group `network dhcp`, and the output keys of its report. No existing verb
   gains an exit status, so nothing is breaking. The `network` group's

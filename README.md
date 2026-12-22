@@ -439,13 +439,13 @@ written nothing); it backs up `/etc/network/interfaces` and
 restores both files and removes the hook by itself `--revert-after` after
 (default 5m, never less than the post-apply budget of 4m5s); installs the hook
 `/etc/dhcp/dhclient-exit-hooks.d/pveforge-hosts`; rewrites the stanza; reloads
-with a detached `ifreload -a`; then reads the node back and requires, together:
+with `systemctl --no-block reload networking` (networking.service runs `ifreload -a`, so the DHCP client is started inside that unit's cgroup and not the SSH session's scope; the reload's output is in the node's journal, `journalctl -u networking`), waits for that reload to complete, then reads the node back and requires, together:
 the stanza is `inet dhcp` and nothing else in the file changed; the real
 `dhclient` runs with exactly ifupdown2's argv; an unexpired lease (by the node's
 own clock) carries the interface's address; the client sends the hostname; the
 node's name resolves, by `getent`, to that address; the hook is the one this run
 rendered and the state names it live; the PVE services, API and web port are
-healthy; corosync's file is unchanged. A second read must agree (address, lease
+healthy; corosync's file is unchanged; and, on a run that converts, that the client's cgroup is exactly networking.service's own. A node whose networking.service cannot do this (not active, a queued job on it, no reload, cgroup v1, a delegated cgroup, the interface in `EXCLUDE_INTERFACES`) is refused before anything is written (exit 4). A second read must agree (address, lease
 and hosts line), the commit is made under a node-side lock so that the revert
 and the commit cannot both happen, the revert is proven fenced, and a last
 read-back on a fresh connection must pass. Only then does it exit 0.
@@ -785,8 +785,10 @@ owed to the nested PVE test harness:
   `/bin/sh` and `flock` in tests, and its flow against an in-process SSH fake,
   but never against a PVE node: the real `ifreload` and `dhclient` events of a
   static-to-DHCP reload and of the revert, the session dropping when the
-  address changes, and the apply strategy (a detached `ifreload -a`, against
-  `systemctl reload networking`) are owed a live run.
+  address changes, and that the reload keeps the client alive after the SSH
+  session that sent it ends on a real node (`systemctl --no-block reload
+  networking` is proven offline against a real systemd user manager only), are
+  owed a live run.
 - A failed first bootstrap's removal of its own key from root's
   `authorized_keys`: that pmxcfs allows creating `authorized_keys.tmp.*`
   beside `/etc/pve/priv/authorized_keys` and renaming it onto it; that the

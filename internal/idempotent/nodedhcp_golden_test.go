@@ -1,0 +1,53 @@
+package idempotent
+
+import (
+	"testing"
+	"time"
+)
+
+// AC-A7: the renderers the reload-strategy unit must NOT change, pinned by the
+// sha256 of their output for fixed arguments. The hashes were recorded from
+// main 80f440f BEFORE the unit's first edit (2026-12-21, by running these same
+// calls on the unmodified tree). They are never regenerated: a changed renderer
+// is a changed contract, and this test says so by name.
+func TestGolden_TheUnchangedRenderersAreByteStableSince80f440f(t *testing.T) {
+	p := DefaultDHCPPaths()
+	const run = "20261221T120000Z-abc123"
+	for _, c := range []struct{ name, got, want string }{
+		{"RenderRevert", RenderRevert(p, run, "vmbr0"), "afce92199e4c3fb6f5fea99e121821cefb1479e49a1ed52cf50867ff90efda8c"},
+		{"RenderCommit", RenderCommit(p, run, "vmbr0", 10), "81b9c8694554aa236035894c596ac78a033eea85e90abcea2cbe48d6285189b4"},
+		{"RenderReserve", RenderReserve(p, run, "vmbr0", "reverted:20261220T120000Z-def456:vmbr0"), "69d30aec57bbc8021fdf2a052bc781ffc03d391f81ed1e6c8e581447b18bca8e"},
+		{"RenderRelease", RenderRelease(p, run, "vmbr0"), "be10269fc52a9ea929b4254cd28070406b4b3fdf23bccea17d1a880b819da69e"},
+		{"RenderPrep", RenderPrep(p, run), "7365c017d47ba70791f652de61b63733f95ac643c298f8d715f5961c265ed729"},
+		{"RenderHook", RenderHook(p, run, "vmbr0", "node1.example.net", "node1"), "6749aba15698166b55d1bcad682db800077410b3ca3e1d8f10411f46e73c3123"},
+		{"RenderArm", RenderArm(p, run, 300), "4f580224c62d065559b0e34731c379d48247b115ad894ca37cf541f5db47f554"},
+		{"RenderRevertNow", RenderRevertNow(p, run), "4bd1a73e1441653dae48695b289d34741bee44f2fd916c3aa8400aec19bbc45a"},
+		{"RenderPrune", RenderPrune(p, []string{run, "20261201T120000Z-000001"}), "15f33d0a782c7ba47044c6d7e428ed1cfd5d69126d03933ce5c3ec48d9882788"},
+		{"Manifest", Manifest(run, "vmbr0", "node1.example.net", "a", "b", "c", "d", "e"), "cbc42bbf08278e71db98d2a6eca54981a2fdb20abb9efe6fc282168819f3a433"},
+	} {
+		if got := Sha256Hex([]byte(c.got)); got != c.want {
+			t.Errorf("%s changed: sha256 %s, recorded at 80f440f %s", c.name, got, c.want)
+		}
+	}
+}
+
+// MG2: the phase budgets and the minimum --revert-after are unchanged.
+func TestGolden_ThePhaseBudgetsAreUnchanged(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		got, want time.Duration
+	}{
+		{"DHCPPhaseApply", DHCPPhaseApply, 30 * time.Second},
+		{"DHCPPhaseReconnect", DHCPPhaseReconnect, 90 * time.Second},
+		{"DHCPPhaseRead", DHCPPhaseRead, 45 * time.Second},
+		{"DHCPPhaseStable", DHCPPhaseStable, 10 * time.Second},
+		{"DHCPPhaseCommit", DHCPPhaseCommit, 10 * time.Second},
+		{"DHCPMargin", DHCPMargin, 60 * time.Second},
+		{"DHCPDefaultRevertAfter", DHCPDefaultRevertAfter, 300 * time.Second},
+		{"DHCPMinRevertAfter", DHCPMinRevertAfter(), 245 * time.Second},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s = %s, was %s at 80f440f", c.name, c.got, c.want)
+		}
+	}
+}
