@@ -358,15 +358,15 @@ func (c *Client) ClaimedVolumes(ctx context.Context, node string, vmid int) (map
 // use. A shared storage's content listing reflects volumes claimed by VMs on
 // OTHER cluster nodes too, invisible to a node-scoped claimed set; refuse rather
 // than return a diff that may be wrong. Also surfaces a GetStorage read error.
-func (c *Client) refuseIfShared(ctx context.Context, node, storage string) error {
+func (c *Client) refuseIfShared(ctx context.Context, node, storage string) (string, error) {
 	stg, err := c.GetStorage(ctx, node, storage)
 	if err != nil {
-		return fmt.Errorf("orphan volumes: get storage %q on %q: %w", storage, node, err)
+		return "", fmt.Errorf("orphan volumes: get storage %q on %q: %w", storage, node, err)
 	}
 	if stg.Shared != 0 {
-		return fmt.Errorf("orphan volumes: storage %q on %q is shared (shared=1): the claimed set this function builds is scoped to node %q alone and cannot see volumes claimed by VMs on other cluster nodes — refusing rather than returning a diff that may falsely report volumes in active use elsewhere as orphaned", storage, node, node)
+		return "", fmt.Errorf("orphan volumes: storage %q on %q is shared (shared=1): the claimed set this function builds is scoped to node %q alone and cannot see volumes claimed by VMs on other cluster nodes — refusing rather than returning a diff that may falsely report volumes in active use elsewhere as orphaned", storage, node, node)
 	}
-	return nil
+	return stg.Type, nil
 }
 
 // orphanVolumesForVMIDs is the claim-loop + set-difference ONLY: it unions
@@ -466,18 +466,62 @@ func (c *Client) ClusterClaimedVolumes(ctx context.Context, guests []NodeVMID) (
 	return claimed, nil
 }
 
-// narrowToVMIDPrefix keeps only the orphans whose volid matches vmid's
-// "<storage>:vm-<vmid>-" naming convention — the selector both ForVMID
-// entrypoints share.
-func narrowToVMIDPrefix(orphans []*proxmox.StorageContent, storage string, vmid int) []*proxmox.StorageContent {
+// narrowToVMIDPrefix is the ONE selector the three ForVMID entry points share.
+// It runs AFTER the images filter and the claimed-set difference (orphans is
+// already both) and keeps:
+//
+//   - the plain rule, UNCHANGED: volid has the prefix "<storage>:vm-<vmid>-";
+//   - the ZFS linked-clone compound shape
+//     "<storage>:base-<T>-<name>/vm-<vmid>-<name>", only when ALL hold: storageType
+//     is exactly "zfspool" (validated by the caller on its own path); the parse is
+//     structural and strict (parseCompoundVolid); T != vmid; the row's vmid field
+//     is nonzero and equals BOTH the owner component and the requested vmid; and
+//     vmid is absent from presentVMIDs, the SAME path's complete VM list.
+//
+// A base row has no owner component and is never selected for any vmid.
+//
+// storageType is called at most once, and only when a row has passed every other
+// compound check, so a path that must read the status itself (the cluster
+// scanner) reads it only when it matters.
+func narrowToVMIDPrefix(orphans []*proxmox.StorageContent, storage string, vmid int, storageType func() string, presentVMIDs []int) []*proxmox.StorageContent {
 	prefix := fmt.Sprintf("%s:vm-%d-", storage, vmid)
-	var matched []*proxmox.StorageContent
+	ownerAbsent := !containsVMID(presentVMIDs, vmid)
+	var (
+		matched   []*proxmox.StorageContent
+		typeKnown bool
+		isZFS     bool
+	)
 	for _, o := range orphans {
 		if strings.HasPrefix(o.Volid, prefix) {
+			matched = append(matched, o)
+			continue
+		}
+		if !ownerAbsent || vmid < 1 || o.VMID == 0 || o.VMID != uint64(vmid) {
+			continue
+		}
+		cv, ok := parseCompoundVolid(storage, o.Volid)
+		if !ok || cv.OwnerVMID != vmid {
+			continue
+		}
+		if !typeKnown {
+			isZFS, typeKnown = storageType() == zfsPoolType, true
+		}
+		if isZFS {
 			matched = append(matched, o)
 		}
 	}
 	return matched
+}
+
+func knownType(t string) func() string { return func() string { return t } }
+
+func containsVMID(list []int, vmid int) bool {
+	for _, v := range list {
+		if v == vmid {
+			return true
+		}
+	}
+	return false
 }
 
 // OrphanVolumes returns every volume node/storage's own content listing
@@ -549,17 +593,25 @@ func narrowToVMIDPrefix(orphans []*proxmox.StorageContent, storage string, vmid 
 // known deferred gap (pveforge-cluster-free-stale-shortlist-completeness), not
 // closed by prefix scoping or a lock.
 func (c *Client) OrphanVolumes(ctx context.Context, node, storage string) ([]*proxmox.StorageContent, error) {
+	orphans, _, _, err := c.orphanVolumesToken(ctx, node, storage)
+	return orphans, err
+}
+
+// orphanVolumesToken is OrphanVolumes' body, also returning the validated
+// storage type and the token VM list the ForVMID selector needs.
+func (c *Client) orphanVolumesToken(ctx context.Context, node, storage string) ([]*proxmox.StorageContent, string, []int, error) {
 	if node == "" || storage == "" {
-		return nil, fmt.Errorf("orphan volumes: node and storage are required")
+		return nil, "", nil, fmt.Errorf("orphan volumes: node and storage are required")
 	}
 
-	if err := c.refuseIfShared(ctx, node, storage); err != nil {
-		return nil, err
+	storageType, err := c.refuseIfShared(ctx, node, storage)
+	if err != nil {
+		return nil, "", nil, err
 	}
 
 	actual, err := c.storageContentWithType(ctx, node, storage)
 	if err != nil {
-		return nil, fmt.Errorf("orphan volumes: get storage content on %q/%q: %w", node, storage, err)
+		return nil, "", nil, fmt.Errorf("orphan volumes: get storage content on %q/%q: %w", node, storage, err)
 	}
 
 	// Token-sourced enumeration. A GetVMs error — including the null-list
@@ -568,14 +620,18 @@ func (c *Client) OrphanVolumes(ctx context.Context, node, storage string) ([]*pr
 	// set.
 	vms, err := c.GetVMs(ctx, node)
 	if err != nil {
-		return nil, fmt.Errorf("orphan volumes: list vms on %q: %w", node, err)
+		return nil, "", nil, fmt.Errorf("orphan volumes: list vms on %q: %w", node, err)
 	}
 	vmids := make([]int, 0, len(vms))
 	for _, vm := range vms {
 		vmids = append(vmids, int(vm.VMID))
 	}
 
-	return c.orphanVolumesForVMIDs(ctx, node, actual, vmids)
+	orphans, err := c.orphanVolumesForVMIDs(ctx, node, actual, vmids)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return orphans, storageType, vmids, nil
 }
 
 // OrphanVolumesWithVMList is OrphanVolumes' DESTRUCTIVE-safe twin: the caller
@@ -601,23 +657,35 @@ func (c *Client) OrphanVolumes(ctx context.Context, node, storage string) ([]*pr
 // A caller that cannot PROVE the node is truly empty (vs a quorum-short list)
 // MUST refuse: that proof is Unit 3's quorum gate, not this function's.
 func (c *Client) OrphanVolumesWithVMList(ctx context.Context, node, storage string, completeVMIDs []int) ([]*proxmox.StorageContent, error) {
+	orphans, _, err := c.orphanVolumesWithVMList(ctx, node, storage, completeVMIDs)
+	return orphans, err
+}
+
+// orphanVolumesWithVMList is OrphanVolumesWithVMList's body, also returning the
+// validated storage type the ForVMID selector needs.
+func (c *Client) orphanVolumesWithVMList(ctx context.Context, node, storage string, completeVMIDs []int) ([]*proxmox.StorageContent, string, error) {
 	if node == "" || storage == "" {
-		return nil, fmt.Errorf("orphan volumes: node and storage are required")
+		return nil, "", fmt.Errorf("orphan volumes: node and storage are required")
 	}
 	if completeVMIDs == nil {
-		return nil, fmt.Errorf("orphan volumes: a nil VM list is refused (a non-nil empty slice is a genuinely zero-QEMU node; nil is a dropped NodeVMIDs error)")
+		return nil, "", fmt.Errorf("orphan volumes: a nil VM list is refused (a non-nil empty slice is a genuinely zero-QEMU node; nil is a dropped NodeVMIDs error)")
 	}
 
-	if err := c.refuseIfShared(ctx, node, storage); err != nil {
-		return nil, err
+	storageType, err := c.refuseIfShared(ctx, node, storage)
+	if err != nil {
+		return nil, "", err
 	}
 
 	actual, err := c.storageContentWithType(ctx, node, storage)
 	if err != nil {
-		return nil, fmt.Errorf("orphan volumes: get storage content on %q/%q: %w", node, storage, err)
+		return nil, "", fmt.Errorf("orphan volumes: get storage content on %q/%q: %w", node, storage, err)
 	}
 
-	return c.orphanVolumesForVMIDs(ctx, node, actual, completeVMIDs)
+	orphans, err := c.orphanVolumesForVMIDs(ctx, node, actual, completeVMIDs)
+	if err != nil {
+		return nil, "", err
+	}
+	return orphans, storageType, nil
 }
 
 // OrphanVolumesForVMID narrows OrphanVolumes to volids matching vmid's own
@@ -668,8 +736,10 @@ func (c *Client) OrphanVolumesWithVMList(ctx context.Context, node, storage stri
 // base "<storage>:base-<tpl>-disk-N" does not either. Measured: after `vm
 // destroy` of a linked clone, free-orphans for its VMID selected nothing ("no
 // orphan volumes matching vm-699-*") and the base and its @__base__ remained.
-// Not measured: a linked-clone disk left behind after its VM's config is gone;
-// see task pveforge-free-orphans-leaked-zfs-linked-clone-gap.
+// A linked-clone disk left behind after its VM's config is gone is selected by
+// narrowToVMIDPrefix's compound rule (zfspool only, see there); that PVE lists
+// it that way, and how it answers the delete, is read from PVE's source and
+// NOT yet measured live (README, "owed a live run": L1-L5).
 //
 // This is the ADVISORY, token-sourced variant and keeps the short-list hazard
 // above; the destructive free (pveforge-storage-volume-tracking's
@@ -677,11 +747,11 @@ func (c *Client) OrphanVolumesWithVMList(ctx context.Context, node, storage stri
 // complete root-sourced VM list. Its base/shared-storage error is returned BARE
 // here, unchanged.
 func (c *Client) OrphanVolumesForVMID(ctx context.Context, node, storage string, vmid int) ([]*proxmox.StorageContent, error) {
-	orphans, err := c.OrphanVolumes(ctx, node, storage)
+	orphans, storageType, vmids, err := c.orphanVolumesToken(ctx, node, storage)
 	if err != nil {
 		return nil, err
 	}
-	return narrowToVMIDPrefix(orphans, storage, vmid), nil
+	return narrowToVMIDPrefix(orphans, storage, vmid, knownType(storageType), vmids), nil
 }
 
 // OrphanVolumesForVMIDWithVMList narrows OrphanVolumesWithVMList to vmid's
@@ -694,11 +764,11 @@ func (c *Client) OrphanVolumesForVMID(ctx context.Context, node, storage string,
 // and OrphanVolumesForVMID above. Unlike the token variant, this one wraps the
 // base error with its own vmid context.
 func (c *Client) OrphanVolumesForVMIDWithVMList(ctx context.Context, node, storage string, vmid int, completeVMIDs []int) ([]*proxmox.StorageContent, error) {
-	orphans, err := c.OrphanVolumesWithVMList(ctx, node, storage, completeVMIDs)
+	orphans, storageType, err := c.orphanVolumesWithVMList(ctx, node, storage, completeVMIDs)
 	if err != nil {
 		return nil, fmt.Errorf("orphan volumes for vmid %d: %w", vmid, err)
 	}
-	return narrowToVMIDPrefix(orphans, storage, vmid), nil
+	return narrowToVMIDPrefix(orphans, storage, vmid, knownType(storageType), completeVMIDs), nil
 }
 
 // OrphanVolumesClusterForVMID is the CLUSTER-WIDE, destructive-safe twin of
@@ -752,5 +822,26 @@ func (c *Client) OrphanVolumesClusterForVMID(ctx context.Context, node, storage 
 	if err != nil {
 		return nil, fmt.Errorf("orphan volumes (cluster) for vmid %d: %w", vmid, err)
 	}
-	return narrowToVMIDPrefix(orphans, storage, vmid), nil
+
+	// The compound (ZFS linked-clone) shape needs a VALIDATED storage type, and
+	// this scanner is a callable API, so it reads the status itself rather than
+	// trust a type handed in. The read is LAZY: it happens only when a row has
+	// passed every other compound check (so a free with no compound candidate
+	// makes no extra request). It deliberately does NOT use refuseIfShared: a
+	// cluster-wide claimed set is correct on shared storage. A failing, absent or
+	// typeless status skips the COMPOUND selection only (never the run, never the
+	// plain rule) and says so through the non-fatal note sink.
+	typeOf := func() string {
+		stg, serr := c.GetStorage(ctx, node, storage)
+		if serr != nil {
+			orphanNote(ctx, fmt.Sprintf("storage %q on %q: the storage type could not be validated (%v); compound linked-clone volids were skipped", storage, node, serr))
+			return ""
+		}
+		return stg.Type
+	}
+	present := make([]int, 0, len(clusterGuests))
+	for _, g := range clusterGuests {
+		present = append(present, g.VMID)
+	}
+	return narrowToVMIDPrefix(orphans, storage, vmid, typeOf, present), nil
 }

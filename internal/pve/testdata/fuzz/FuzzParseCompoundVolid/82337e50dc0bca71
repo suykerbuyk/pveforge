@@ -1,0 +1,2 @@
+go test fuzz v1
+string("z:base-10000000000000000000-0/vm-1-0")

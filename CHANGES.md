@@ -110,6 +110,22 @@ commit. Everything below is relative to that source distribution (up to commit
 
 ### Changed
 
+- **`storage free-orphans` now also frees a leaked ZFS linked clone's compound
+  volid.** On a `zfspool` storage, a linked clone whose VM config is gone is
+  listed as `<storage>:base-<T>-disk-N/vm-<vmid>-disk-M`, which the `vm-<vmid>-`
+  prefix never matched, so it was never freed. The verb now selects it when the
+  storage status reports type `zfspool`, the volume's `vmid` equals the VMID, the
+  name has exactly that shape (VM disks, one slash, PVE's name characters) and no
+  VM with that ID exists; it never selects or deletes the base. On shared
+  storage, if the scanner's own second read of the status fails or has no type,
+  the compound volids are skipped with a stderr note and the other candidates
+  proceed; on unshared storage a status that cannot be read or has no type is the
+  existing fatal refusal (nothing is freed). The
+  freed list prints the volid verbatim; the delete sends it with `%2F`. No report
+  key, schema or exit code changes. Tested offline only; the live proof is owed
+  (README), so until it is recorded keep the volume of a leaked ZFS linked clone
+  and escalate with its exact volid.
+
 - **`network dhcp ensure` applies the new interface with `systemctl --no-block
   reload networking`, not a detached `setsid -f ifreload -a`.** networking.service
   runs `ifreload -a` itself, so the DHCP client it starts lives in that unit's

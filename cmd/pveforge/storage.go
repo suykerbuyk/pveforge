@@ -182,7 +182,9 @@ optional (PVE infers it from the storage type when omitted).`,
 // newStorageFreeOrphansCmd wires pveforge-storage-volume-tracking's DESTRUCTIVE
 // idempotent.VolumeFreeOrphans: free every "<storage>:vm-<vmid>-*" volume the
 // destructive-safe orphan determination reports unclaimed, after a destroyed
-// VM. It is destructive and fail-closed:
+// VM, plus (zfspool only) a leaked linked clone's compound volid
+// "<storage>:base-<T>-<name>/vm-<vmid>-<name>". It is destructive and
+// fail-closed:
 //
 //   - the claimed set's VM enumeration comes from a ROOT, node-scoped VM list
 //     (bootstrap.RootAccess.NodeVMIDs), not the token's silently-short GetVMs —
@@ -205,7 +207,29 @@ func newStorageFreeOrphansCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "free-orphans <target-id> <storage> <vmid>",
 		Short: "Free orphan volumes matching a destroyed VM's naming convention (DESTRUCTIVE)",
-		Args:  cobra.ExactArgs(3),
+		Long: `Free the orphan volumes of a destroyed VM on <storage>: every images volume
+named vm-<vmid>-* that no VM's config claims, and, on a ZFS pool storage
+(status type zfspool) only, a leaked linked clone's compound volid
+base-<T>-<name>/vm-<vmid>-<name>. Freed volids are printed verbatim.
+
+The base volume (base-<T>-<name>) is never selected and never deleted. A
+compound volid is selected only when the storage's own status reports type
+zfspool, the volume's vmid field equals <vmid>, the name is of the exact shape
+above (VM disks only, one slash, PVE's name characters), and no VM <vmid> exists.
+On a SHARED storage the scanner re-reads the storage status itself; if that read
+fails or carries no type, compound volids are skipped, a note says so on stderr,
+and every other candidate proceeds. On an unshared storage a status that cannot be
+read or carries no type is the existing fatal refusal: nothing is freed.
+
+The compound case is proven offline only: how a real PVE lists a leaked clone and
+how it answers the delete are owed a live run. Until that is recorded, KEEP THE
+VOLUME of a leaked ZFS linked clone and escalate to the pveforge operator with its
+exact volid.
+
+Needs root SSH and the roster token. Refuses a non-quorate node before any
+delete; quorum is necessary but not sufficient, so do not run it concurrently
+with a migration to this node.`,
+		Args: cobra.ExactArgs(3),
 	}
 	addRosterFlag(cmd)
 	addLockWaitFlag(cmd)
@@ -310,11 +334,14 @@ func newStorageFreeOrphansCmd() *cobra.Command {
 
 		key := lock.ObjectKey{TargetID: args[0], Kind: "storage", ID: args[1]}
 		res, err := idempotent.Run(cmd.Context(), rosterPath, key, op, force)
+		for _, n := range op.Notes {
+			fmt.Fprintf(cmd.ErrOrStderr(), "note: %s: %s\n", args[0], n)
+		}
 		if err != nil {
 			return err
 		}
 		if !res.Changed || len(op.Applied) == 0 {
-			fmt.Fprintf(cmd.OutOrStdout(), "%s: no orphan volumes matching vm-%d-* on %s; nothing freed\n", args[0], vmid, args[1])
+			fmt.Fprintf(cmd.OutOrStdout(), "%s: no orphan volumes matching vm-%d-* (or a ZFS linked clone's base-*/vm-%d-*) on %s; nothing freed\n", args[0], vmid, vmid, args[1])
 			return nil
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "%s: freed %d orphan volume(s) on %s: %s\n", args[0], len(op.Applied), args[1], strings.Join(op.Applied, ", "))

@@ -10,7 +10,31 @@ pveforge-storage-free-orphans - Free orphan volumes matching a destroyed VM's na
 
 
 .SH DESCRIPTION
-Free orphan volumes matching a destroyed VM's naming convention (DESTRUCTIVE)
+Free the orphan volumes of a destroyed VM on <storage>: every images volume
+named vm-<vmid>-* that no VM's config claims, and, on a ZFS pool storage
+(status type zfspool) only, a leaked linked clone's compound volid
+base-<T>-<name>/vm-<vmid>-<name>\&. Freed volids are printed verbatim.
+
+.PP
+The base volume (base-<T>-<name>) is never selected and never deleted. A
+compound volid is selected only when the storage's own status reports type
+zfspool, the volume's vmid field equals <vmid>, the name is of the exact shape
+above (VM disks only, one slash, PVE's name characters), and no VM <vmid> exists.
+On a SHARED storage the scanner re-reads the storage status itself; if that read
+fails or carries no type, compound volids are skipped, a note says so on stderr,
+and every other candidate proceeds. On an unshared storage a status that cannot be
+read or carries no type is the existing fatal refusal: nothing is freed.
+
+.PP
+The compound case is proven offline only: how a real PVE lists a leaked clone and
+how it answers the delete are owed a live run. Until that is recorded, KEEP THE
+VOLUME of a leaked ZFS linked clone and escalate to the pveforge operator with its
+exact volid.
+
+.PP
+Needs root SSH and the roster token. Refuses a non-quorate node before any
+delete; quorum is necessary but not sufficient, so do not run it concurrently
+with a migration to this node.
 
 
 .SH OPTIONS

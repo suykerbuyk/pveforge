@@ -8,6 +8,7 @@ import (
 	"github.com/suykerbuyk/pveforge/internal/dispatch"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -243,6 +244,14 @@ type VolumeFreeOrphans struct {
 	// Applied cannot double-report.
 	Applied []string
 
+	// Notes are the NON-FATAL notes every Read's scan reported over this Op's one
+	// idempotent.Run lifecycle, de-duplicated (Run re-reads after Apply, and a note
+	// from the first scan must not be lost when the re-read recovers; a persistent
+	// condition is reported once), for example that the storage type could not be
+	// validated, so compound ZFS linked-clone volids were skipped. The caller prints them; a note is never an error and
+	// never aborts the run's other candidates.
+	Notes []string
+
 	orphans []*proxmox.StorageContent // Read's snapshot, in U2's sorted-by-volid order
 }
 
@@ -284,6 +293,11 @@ func (op *VolumeFreeOrphans) Read(ctx context.Context) (string, error) {
 	// storage would free a disk a VM on another node claims.
 	var orphans []*proxmox.StorageContent
 	var err error
+	ctx = pve.WithOrphanNotes(ctx, func(n string) {
+		if !slices.Contains(op.Notes, n) {
+			op.Notes = append(op.Notes, n)
+		}
+	})
 	if op.ClusterPairs != nil {
 		orphans, err = op.Scanner.OrphanVolumesClusterForVMID(ctx, node, op.Storage, op.VMID, op.ClusterPairs)
 	} else {

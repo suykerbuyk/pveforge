@@ -72,6 +72,7 @@ libc's (no `nsswitch` mDNS/NIS modules).
 | `network set`, `network bridge create` / `destroy` | Change node-level network interfaces |
 | `network dhcp ensure <target> <iface> [--dry-run] [--yes] [--revert-after DUR] [--allow-ring-on-dhcp] [--fqdn NAME]` | Bring a node's interface to DHCP, sending its hostname, and prove it by reading the node back (as root over SSH): backs up the interfaces and hosts files, arms a dead-man revert, installs a hook that keeps the node's own-name `/etc/hosts` line on its lease, and reports success (exit 0) only after a read-back made after the commit passes. See [Converting a node to DHCP](#converting-a-nodes-interface-to-dhcp) |
 | `storage orphans` | Diff claimed against actual storage volumes |
+| `storage free-orphans <target> <storage> <vmid>` | Destructive. Free a destroyed VM's unclaimed `vm-<vmid>-*` volumes and, on a `zfspool` storage only, a leaked linked clone's compound volid `base-<T>-…/vm-<vmid>-…` (never the base); the freed volids are printed verbatim. The compound case is tested offline only: **until its live proof is recorded, KEEP THE VOLUME of a leaked ZFS linked clone and escalate to the pveforge operator with the exact volid** |
 | `storage create` | Create a cluster-wide storage definition, idempotently; refuses a differing one |
 | `discover …` | Describe PVE's own object schemas, or a pveforge device type |
 | `api get` / `post` / `put` / `delete` | Raw PVE REST passthrough |
@@ -826,6 +827,15 @@ owed to the nested PVE test harness:
   accepts two shapes, and fails loudly on anything else.
 - The text iproute2's `ip` and `bridge` print for an interface that does not
   exist, which the network checks read.
+- `storage free-orphans` on a ZFS linked clone whose VM config is gone (the
+  compound volid): L1, PVE lists the leaked clone as
+  `<storage>:base-<T>-disk-N/vm-<C>-disk-M` with `vmid` C after C's config is
+  gone; L2, the delete with the escaped `%2F` path frees only the clone, through
+  the deployed router; L3, the base's `@__base__` bookkeeping afterwards (C gone,
+  a second clone D untouched); L4, a leaked clone of a template that has other
+  running clones frees only the clone; L5, `storage orphans` lists the leaked
+  compound volid before the free. All five are owed a live run on a real
+  `zfspool`.
 - `storage orphans`: how linked clones' volumes are identified. **Do not treat
   its output as safe to delete without checking.**
 - The exact error answers of network bridge and interface changes.
