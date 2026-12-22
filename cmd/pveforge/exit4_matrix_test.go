@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -257,32 +259,52 @@ func loadExit4Golden(t *testing.T) map[string]map[string]int {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	out, err := parseExit4Golden(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// parseExit4Golden reads the OLD-column golden STRICTLY: `#` header lines and
+// blank lines are skipped; every other line is `<row name>\t<n> <n> ...` with
+// exactly one unsigned decimal field per scenario, separated by single spaces
+// (strconv.Atoi per field, so "1junk", an empty field from a doubled or trailing
+// space, a sign, or a tab inside the fields is rejected), no duplicate row, and
+// the scanner's own error is checked. Every error names the line.
+func parseExit4Golden(r io.Reader) (map[string]map[string]int, error) {
 	out := map[string]map[string]int{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
+	sc := bufio.NewScanner(r)
+	for n := 1; sc.Scan(); n++ {
 		line := sc.Text()
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		name, rest, ok := strings.Cut(line, "\t")
-		fields := strings.Fields(rest)
-		if !ok || len(fields) != len(exit4GoldenCols) {
-			t.Fatalf("malformed golden line %q", line)
+		if !ok || name == "" {
+			return nil, fmt.Errorf("golden line %d %q: no `<row>\\t<fields>` shape", n, line)
+		}
+		fields := strings.Split(rest, " ")
+		if len(fields) != len(exit4GoldenCols) {
+			return nil, fmt.Errorf("golden line %d %q: %d fields, want %d", n, line, len(fields), len(exit4GoldenCols))
 		}
 		m := map[string]int{}
 		for i, f := range fields {
-			var n int
-			if _, err := fmt.Sscanf(f, "%d", &n); err != nil {
-				t.Fatalf("golden %q: %v", line, err)
+			v, err := strconv.Atoi(f)
+			if err != nil || f[0] < '0' || f[0] > '9' {
+				return nil, fmt.Errorf("golden line %d %q: field %d (%s) = %q is not an unsigned decimal number", n, line, i+1, exit4GoldenCols[i], f)
 			}
-			m[exit4GoldenCols[i]] = n
+			m[exit4GoldenCols[i]] = v
 		}
 		if _, dup := out[name]; dup {
-			t.Fatalf("golden row %q twice", name)
+			return nil, fmt.Errorf("golden line %d: row %q twice", n, name)
 		}
 		out[name] = m
 	}
-	return out
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("golden: reading: %w", err)
+	}
+	return out, nil
 }
 
 // The golden holds exactly the matrix's rows, and its shape is the claim:

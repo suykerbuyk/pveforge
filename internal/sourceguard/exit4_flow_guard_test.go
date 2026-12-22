@@ -239,7 +239,7 @@ func TestDecryptSites_PlantedEvasionsAreRed(t *testing.T) {
 	}
 	// V1 passing twins: the shapes the real funnels use, and their near variants
 	for name, src := range map[string]string{
-		"nested in a curried call":       imp + "func resolveRoutedClient(cmd C) error {\n\trc, err := hint(pve.NewRoutedClient(nil, \"\"))(\"p\")\n\t_ = rc\n\tif errors.Is(err, roster.ErrWrongPassphrase) {\n\t\terr = refuseIfWrite(cmd, err)\n\t}\n\treturn err\n}\n",
+		"nested in a curried call":       imp + "func resolveRoutedClient(cmd C) error {\n\trc, err := withRosterHint(pve.NewRoutedClient(nil, \"\"))(\"p\")\n\t_ = rc\n\tif errors.Is(err, roster.ErrWrongPassphrase) {\n\t\terr = refuseIfWrite(cmd, err)\n\t}\n\treturn err\n}\n",
 		"inside if err != nil, wrapped":  imp + "func openRootAccessAndRESTRefusing(cmd C) error {\n\t_, err := pve.NewRoutedClient(nil, \"\")\n\tif errors.Is(err, roster.ErrWrongPassphrase) {\n\t\terr = refuseIfWrite(cmd, err)\n\t}\n\tkey, err := roster.DecryptString(\"\", \"\")\n\tif err != nil {\n\t\tclose()\n\t\terr = fmt.Errorf(\"x: %w\", err)\n\t\tif errors.Is(err, roster.ErrWrongPassphrase) {\n\t\t\terr = refuseIfWrite(cmd, fmt.Errorf(\"%w; hint\", err))\n\t\t}\n\t\treturn err\n\t}\n\t_ = key\n\treturn nil\n}\n",
 		"returning the refusal directly": imp + "func resolveRoutedClient(cmd C) error {\n\t_, err := pve.NewRoutedClient(nil, \"\")\n\tif errors.Is(err, roster.ErrWrongPassphrase) {\n\t\treturn refuseIfWrite(cmd, err)\n\t}\n\treturn err\n}\n",
 	} {

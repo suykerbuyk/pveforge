@@ -541,6 +541,7 @@ func isGoIdent(s string) bool {
 // Flow of its call. A callee not in the map is a value reference.
 func callFlows(file *ast.File) map[ast.Expr]Flow {
 	out := map[ast.Expr]Flow{}
+	quals := rosterQualifiers(file)
 	// Every call first, as a bare call...
 	ast.Inspect(file, func(n ast.Node) bool {
 		if c, ok := n.(*ast.CallExpr); ok {
@@ -592,7 +593,33 @@ func callFlows(file *ast.File) map[ast.Expr]Flow {
 	// `if errors.Is(<that variable>, ErrWrongPassphrase)` whose body refuses THAT
 	// variable, before anything else uses it.
 	visitGuard := func(list []ast.Stmt) {
+		mark := func(rhs ast.Expr, g string) {
+			for _, c := range guardedCalls(rhs) {
+				f := out[unparen(c.Fun)]
+				f.TypedRefuser = g
+				out[unparen(c.Fun)] = f
+			}
+		}
 		for i, st := range list {
+			// `if err := f(); errors.Is(err, ...) { ... }`: the init binds the
+			// decrypt site's own error variable, and its scope is the if. The same
+			// first-use and same-error rules apply to the if WITHOUT its init.
+			if ifs, ok := st.(*ast.IfStmt); ok && ifs.Init != nil {
+				as, ok := ifs.Init.(*ast.AssignStmt)
+				if !ok || len(as.Rhs) != 1 {
+					continue
+				}
+				id, ok := as.Lhs[len(as.Lhs)-1].(*ast.Ident)
+				if !ok || id.Name == "_" {
+					continue
+				}
+				bare := *ifs
+				bare.Init = nil
+				if g := typedRefusal([]ast.Stmt{&bare}, id.Name, quals); g != "" {
+					mark(as.Rhs[0], g)
+				}
+				continue
+			}
 			as, ok := st.(*ast.AssignStmt)
 			if !ok || len(as.Rhs) != 1 {
 				continue
@@ -601,18 +628,9 @@ func callFlows(file *ast.File) map[ast.Expr]Flow {
 			if !ok || id.Name == "_" {
 				continue
 			}
-			g := typedRefusal(list[i+1:], id.Name)
-			if g == "" {
-				continue
+			if g := typedRefusal(list[i+1:], id.Name, quals); g != "" {
+				mark(as.Rhs[0], g)
 			}
-			ast.Inspect(as.Rhs[0], func(n ast.Node) bool {
-				if c, ok := n.(*ast.CallExpr); ok {
-					f := out[unparen(c.Fun)]
-					f.TypedRefuser = g
-					out[unparen(c.Fun)] = f
-				}
-				return true
-			})
 		}
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
@@ -632,6 +650,45 @@ func callFlows(file *ast.File) map[ast.Expr]Flow {
 	return out
 }
 
+// errorPreservingWrappers is the reviewed WHITELIST of functions a decrypting call
+// may be nested in without losing its error: the assignment's error variable is
+// then the decrypting call's own error. Everything else fails closed (a nested
+// call is NOT guarded), because a wrapper may discard the inner error and return
+// an unrelated one (the planted discardRoutedClientError case).
+//
+// The set was derived from the tree: cmd/pveforge has exactly ONE wrapper around
+// a decrypting call, withRosterHint(v, err) (target.go), written
+// `withRosterHint(pve.NewRoutedClient(...))(rosterPath)` in resolveRoutedClient
+// and openRootAccessAndRESTRefusing. It returns the error it was given, adding
+// only a pin-tls hint to ErrTLSPinRequired (`%w` keeps the chain), so
+// errors.Is(err, ErrWrongPassphrase) on its result is the decrypt error's.
+var errorPreservingWrappers = map[string]bool{"withRosterHint": true}
+
+// guardedCalls returns the calls of an assignment's right-hand side whose error
+// is the assignment's error variable: the call itself, and, only through a
+// whitelisted curried wrapper (`W(inner...)(args)`), the calls that are its
+// direct arguments. A call nested in any other call's arguments is not returned.
+func guardedCalls(rhs ast.Expr) []*ast.CallExpr {
+	c, ok := unparen(rhs).(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	out := []*ast.CallExpr{c}
+	if w, ok := unparen(c.Fun).(*ast.CallExpr); ok {
+		fun := unparen(w.Fun)
+		if ix, ok := fun.(*ast.IndexExpr); ok { // W[T](...)
+			fun = unparen(ix.X)
+		}
+		if id, ok := fun.(*ast.Ident); ok && errorPreservingWrappers[id.Name] {
+			out = append(out, w)
+			for _, a := range w.Args {
+				out = append(out, guardedCalls(a)...)
+			}
+		}
+	}
+	return out
+}
+
 // typedRefusal walks the statements that follow an assignment of errVar and
 // returns the refuser (as written) the first use of errVar reaches, or "". The
 // first statement that mentions errVar must be one of:
@@ -643,7 +700,7 @@ func callFlows(file *ast.File) map[ast.Expr]Flow {
 //
 // Any other statement that mentions errVar (a return of it, a use as another
 // call's argument, a different condition) ends the walk with "".
-func typedRefusal(list []ast.Stmt, errVar string) string {
+func typedRefusal(list []ast.Stmt, errVar string, quals map[string]bool) string {
 	for _, st := range list {
 		if !mentions(st, errVar) {
 			continue
@@ -654,9 +711,9 @@ func typedRefusal(list []ast.Stmt, errVar string) string {
 				return ""
 			}
 			if isNotNil(x.Cond, errVar) {
-				return typedRefusal(x.Body.List, errVar)
+				return typedRefusal(x.Body.List, errVar, quals)
 			}
-			if isErrorsIsWrong(x.Cond, errVar) {
+			if isErrorsIsWrong(x.Cond, errVar, quals) {
 				return refusalIn(x.Body.List, errVar)
 			}
 			return ""
@@ -677,13 +734,134 @@ func typedRefusal(list []ast.Stmt, errVar string) string {
 }
 
 // isErrorsIsWrong reports whether cond is errors.Is(errVar, <...>ErrWrongPassphrase).
-func isErrorsIsWrong(cond ast.Expr, errVar string) bool {
+func isErrorsIsWrong(cond ast.Expr, errVar string, quals map[string]bool) bool {
 	c, ok := unparen(cond).(*ast.CallExpr)
 	if !ok || exprText(unparen(c.Fun)) != "errors.Is" || len(c.Args) != 2 {
 		return false
 	}
 	id, ok := c.Args[0].(*ast.Ident)
-	return ok && id.Name == errVar && mentions(c.Args[1], "ErrWrongPassphrase")
+	if !ok || id.Name != errVar {
+		return false
+	}
+	// The second argument must be exactly the roster package's sentinel: a
+	// selector whose qualifier is a name THIS file binds to the roster import
+	// (alias honoured), not another package's ErrWrongPassphrase and not a local
+	// variable that happens to be called roster.
+	sel, ok := unparen(c.Args[1]).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "ErrWrongPassphrase" {
+		return false
+	}
+	q, ok := unparen(sel.X).(*ast.Ident)
+	return ok && quals[q.Name]
+}
+
+// rosterPkgPath is the one package whose ErrWrongPassphrase the typed refusal is about.
+const rosterPkgPath = "github.com/suykerbuyk/pveforge/internal/roster"
+
+// rosterQualifiers returns the identifiers that, in file, stand for the roster
+// package: its import name (the alias if there is one, else "roster"), minus any
+// name the file also declares locally (a parameter, `:=`, var or range variable
+// of that name could shadow the package, so the file fails closed for it).
+func rosterQualifiers(file *ast.File) map[string]bool {
+	out := map[string]bool{}
+	for _, im := range file.Imports {
+		if strings.Trim(im.Path.Value, `"`) != rosterPkgPath {
+			continue
+		}
+		name := "roster"
+		if im.Name != nil {
+			name = im.Name.Name
+		}
+		if name != "_" && name != "." {
+			out[name] = true
+		}
+	}
+	if len(out) == 0 {
+		return out
+	}
+	drop := func(id *ast.Ident) {
+		if id != nil {
+			delete(out, id.Name)
+		}
+	}
+	fields := func(fl *ast.FieldList) {
+		if fl != nil {
+			for _, f := range fl.List {
+				for _, n := range f.Names {
+					drop(n)
+				}
+			}
+		}
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if x.Tok == token.DEFINE {
+				for _, l := range x.Lhs {
+					if id, ok := l.(*ast.Ident); ok {
+						drop(id)
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for _, id := range x.Names {
+				drop(id)
+			}
+		case *ast.RangeStmt:
+			if x.Tok == token.DEFINE {
+				if id, ok := x.Key.(*ast.Ident); ok {
+					drop(id)
+				}
+				if id, ok := x.Value.(*ast.Ident); ok {
+					drop(id)
+				}
+			}
+		case *ast.FuncDecl:
+			fields(x.Recv)
+			fields(x.Type.Params)
+			fields(x.Type.Results)
+		case *ast.FuncLit:
+			fields(x.Type.Params)
+			fields(x.Type.Results)
+		}
+		return true
+	})
+	return out
+}
+
+// rebinds reports whether n declares or assigns the identifier name anywhere
+// inside it (`name := ..`, `name = ..`, `var name`, a range variable), at any
+// nesting depth.
+func rebinds(n ast.Node, name string) bool {
+	found := false
+	hit := func(e ast.Expr) {
+		if id, ok := e.(*ast.Ident); ok && id.Name == name {
+			found = true
+		}
+	}
+	ast.Inspect(n, func(m ast.Node) bool {
+		switch x := m.(type) {
+		case *ast.AssignStmt:
+			for _, l := range x.Lhs {
+				hit(l)
+			}
+		case *ast.ValueSpec:
+			for _, id := range x.Names {
+				hit(id)
+			}
+		case *ast.RangeStmt:
+			if x.Key != nil {
+				hit(x.Key)
+			}
+			if x.Value != nil {
+				hit(x.Value)
+			}
+		case *ast.IncDecStmt:
+			hit(x.X)
+		}
+		return !found
+	})
+	return found
 }
 
 func argMentions(c *ast.CallExpr, name string) bool {
@@ -710,6 +888,9 @@ func refusalIn(list []ast.Stmt, errVar string) string {
 		})
 	}
 	for _, st := range list {
+		if found != "" {
+			break
+		}
 		switch x := st.(type) {
 		case *ast.AssignStmt:
 			if len(x.Lhs) == 1 && len(x.Rhs) == 1 {
@@ -721,6 +902,12 @@ func refusalIn(list []ast.Stmt, errVar string) string {
 			for _, r := range x.Results {
 				look(r)
 			}
+		}
+		// The error variable must stay the SAME object up to the refusal: a
+		// redeclaration (`err := other`) or reassignment (`err = other`), at any
+		// depth, in a statement that is not itself the refusal, invalidates it.
+		if found == "" && rebinds(st, errVar) {
+			return ""
 		}
 	}
 	return found
