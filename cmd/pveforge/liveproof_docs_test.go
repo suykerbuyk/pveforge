@@ -28,7 +28,8 @@ func TestDocs_LiveProofStatusIsStated(t *testing.T) {
 		"Proven live on PVE 9.3.1, on a single standalone node", "cgroup",
 		"a second run changes nothing", "CLI was killed mid-apply",
 		"NOT proven live: survival of the client when logind ends the SSH session",
-		"of the run when the session drops", "a revert firing while a reload is pending",
+		"of the run when the session drops", "the revert's retry while a reload is still running",
+		"the retry has not been run live",
 		"a changed lease, renewal, a cluster member, a reboot during a revert",
 		"1s accuracy, which was set after that run and not re-run live",
 		"revert_armed=true means the dead-man revert WAS ARMED during the run, not that it is still armed",
@@ -57,13 +58,30 @@ func TestDocs_LiveProofStatusIsStated(t *testing.T) {
 			"two-node PVE 9.2.11 cluster", "single PVE 9.3.1 node", "still owed a live check"}},
 		{"prd owed to the harness", prd, "- **Owed to the harness:**", "## 8.", []string{
 			"what the README's \"Not yet verified on a live host\" section still names as unverified"}},
+		// The dead-man's deadline is a start, not a promise of restoration.
+		{"README revert retry", readme, "`--revert-after` is when the revert", "The report's `revert_armed", []string{
+			"**starts**", "the running configuration follows only when `ifreload -a` succeeds",
+			"retries every 5s, 720 attempts (about an hour)", "`node.lock` held and the state `reverting`",
+			"`revert.sh --force` by hand waits for the lock", "keeps its timer, which resumes it"}},
+		{"dhcp Long revert retry", dhcpLong, "--revert-after is when the revert", "The report's revert_armed", []string{
+			"STARTS", "follows only when ifreload -a succeeds", "retries every 5s, 720 attempts (about an hour)",
+			"revert.sh --force by hand waits for the lock"}},
+		{"dhcp man revert retry", dhcpMan, "--revert-after is when the revert", "The report's revert_armed", []string{
+			"STARTS", "follows only when ifreload -a succeeds", "retries every 5s, 720 attempts (about an hour)",
+			"revert.sh --force by hand waits for the lock"}},
+		{"CHANGES revert retry", changes, "- **The `network dhcp ensure` dead-man revert", "- **`vm snapshot create`", []string{
+			"every 5s, 720 attempts (about an hour)", "when the revert starts, not when the node is back",
+			"resumed by the timer", "the retry has not been run live"}},
+		{"prd revert retry", prd, "| `network dhcp ensure` | Bring", "\n", []string{
+			"retries a failing `ifreload -a` for about an hour, so `--revert-after` is when it starts"}},
 		{"README revert_armed", readme, "The report's `revert_armed", "\n\n", []string{
 			"was armed during the run**, not that it is still armed"}},
 		{"README dhcp status", readme, "- `network dhcp ensure`. **Proven live**", "- A failed first bootstrap", []string{
 			"PVE 9.3.1", "3.3.0-1+pmx12", "single standalone node", "networking.service's own cgroup",
 			"a second run changed nothing", "CLI killed mid-apply", "a weak witness",
 			"**Not proven:**", "logind ending the SSH session", "`KillUserProcesses=yes`",
-			"the session dropping (it never dropped)", "a revert firing while a reload is still pending",
+			"the session dropping (it never dropped)", "the revert's retry while a reload is still running",
+			"the retry has not been run live",
 			"a changed lease", "lease renewal", "a cluster member", "a reboot during a revert",
 			"1s accuracy, set after that run and not re-run live"}},
 		{"README free-orphans status", readme, "- `storage free-orphans` on a ZFS linked clone", "- `storage orphans`:", []string{
@@ -80,10 +98,10 @@ func TestDocs_LiveProofStatusIsStated(t *testing.T) {
 		{"CHANGES dhcp strategy", changes, "- **`network dhcp ensure` applies", "- **A missing, failing or WRONG", []string{
 			"Proven live on PVE 9.3.1", "`reload_status` was 0",
 			"Not proven: that it survives logind ending the SSH session", "the session dropping",
-			"a revert firing while a reload is pending"}},
+			"the revert's retry while a reload is still running"}},
 		{"prd dhcp row", prd, "| `network dhcp ensure` | Bring", "\n", []string{
 			"Proven live on PVE 9.3.1, single standalone node", "not proven: logind ending the session",
-			"the session dropping", "a revert racing a pending reload", "a changed lease", "a cluster member",
+			"the session dropping", "the revert retry while a reload is still running (not run live)", "a changed lease", "a cluster member",
 			"a reboot during a revert"}},
 		{"prd storage row", prd, "| `storage` (`get`", "\n", []string{
 			"proven live on PVE 9.3.1, single standalone node, file-backed unshared pool",

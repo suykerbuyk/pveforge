@@ -191,15 +191,35 @@ func setStateShell(p DHCPPaths) string {
 // `revert.sh --force` by hand and the command itself when a check fails. The
 // whole body runs under the node-wide lock. Step by step:
 //
-//  1. a state that is not exactly applying:<run>:<iface> -> exit 0, nothing
-//     done (committed: the command already committed; anything else: a stale
-//     unit of a past run, which must not touch a later one). --force also acts
-//     on committed.
+//  1. a state that is not exactly applying:<run>:<iface> or
+//     reverting:<run>:<iface> -> exit 0, nothing done (committed: the command
+//     already committed; anything else: a stale unit of a past run, which must
+//     not touch a later one). reverting is this run's own revert cut off before
+//     it finished (the verb runs this script over SSH under a 30s bound), so the
+//     timer resumes it. --force also acts on committed.
 //  2. state := reverting (the first change: from here no hook of any run can
 //     write /etc/hosts);
-//  3. remove the hook; 4. restore hosts, then interfaces; 5. ifreload -a;
-//  6. state := reverted.
+//  3. remove the hook; 4. restore hosts, then interfaces; 5. ifreload -a,
+//     retried while it fails; 6. state := reverted.
+//
+// The retry is there because ifupdown2 refuses a second instance ("Another
+// instance of this program is already running", exit 1): a revert that fired
+// while the apply's own reload held it failed once and the held reload then
+// applied DHCP over the restored file (measured live, PVE 9.3.1). The retry
+// itself has NOT been run live. The lock stays held across the retries, so no
+// commit and no new run can start in between; nothing is killed or stopped.
 func RenderRevert(p DHCPPaths, run, iface string) string {
+	return renderRevert(p, run, iface, revertReloadTries, revertReloadWaitSecs)
+}
+
+// revertReloadTries ifreload attempts, revertReloadWaitSecs apart: about an hour.
+const (
+	revertReloadTries    = 720
+	revertReloadWaitSecs = 5
+)
+
+// renderRevert is RenderRevert with the retry bound as arguments, for tests.
+func renderRevert(p DHCPPaths, run, iface string, tries, waitSecs int) string {
 	live := fmt.Sprintf("applying:%s:%s", run, iface)
 	com := fmt.Sprintf("committed:%s:%s", run, iface)
 	b := p.RunDir(run)
@@ -213,19 +233,25 @@ cur=$(cat %s)
 if [ "$FORCE" = 1 ]; then
   case "$cur" in %s|%s|%s) ;; *) echo "pveforge revert: state is '$cur': nothing to revert" >&2; exit 0 ;; esac
 else
-  [ "$cur" = %s ] || exit 0
+  case "$cur" in %s|%s) ;; *) exit 0 ;; esac
 fi
 setstate %s || exit 1
 rm -f %s || exit 1
 cp -p %s %s.pveforge-tmp && mv -f %s.pveforge-tmp %s || exit 1
 cp -p %s %s.pveforge-tmp && mv -f %s.pveforge-tmp %s || exit 1
-ifreload -a || exit 1
+n=0
+until ifreload -a; do
+  n=$((n+1))
+  [ "$n" -lt %d ] || { echo "pveforge revert: ifreload -a still fails after $n attempts: giving up, state left reverting" >&2; exit 1; }
+  [ "$n" != 1 ] || echo "pveforge revert: ifreload -a failed: retrying every %ds, up to %d attempts" >&2
+  sleep %d 9>&- || exit 1
+done
 setstate %s || exit 1
-`, run, iface, q(p.Lock()), q(p.State()), setStateShell(p), q(live), q(com), q("reverting:"+run+":"+iface), q(live),
+`, run, iface, q(p.Lock()), q(p.State()), setStateShell(p), q(live), q(com), q("reverting:"+run+":"+iface), q(live), q("reverting:"+run+":"+iface),
 		q("reverting:"+run+":"+iface), q(p.HookFile()),
 		q(b+"/hosts"), q(p.Hosts), q(p.Hosts), q(p.Hosts),
 		q(b+"/interfaces"), q(p.Interfaces), q(p.Interfaces), q(p.Interfaces),
-		q("reverted:"+run+":"+iface))
+		tries, waitSecs, tries, waitSecs, q("reverted:"+run+":"+iface))
 }
 
 // RenderCommit is the commit: one command under the node-wide lock. Exit 0:
@@ -358,16 +384,18 @@ func RenderReload(p DHCPPaths, run string) string {
 }
 
 // RenderRevertNow runs the run's own revert.sh at once (the command's answer
-// to a failed check or a spent budget), then stops the timer and service so
-// none remains. The script takes the same lock and acts only on applying.
+// to a failed check or a spent budget), then, only if it succeeded, stops the
+// timer and service so none remains. A revert that failed, or whose session was
+// cut off while it retried, keeps its timer, which resumes it.
 func RenderRevertNow(p DHCPPaths, run string) string {
 	unit := RevertUnit(run)
 	return fmt.Sprintf(`%s
 %s
 rc=$?
+[ "$rc" = 0 ] || exit "$rc"
 systemctl stop %s.timer %s.service
 systemctl reset-failed %s.timer %s.service
-exit $rc
+exit 0
 `, TagRevert, q(p.RevertScript(run)), unit, unit, unit, unit)
 }
 

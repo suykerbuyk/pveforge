@@ -2,12 +2,14 @@ package idempotent
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -73,6 +75,9 @@ func newDHCPTree(t *testing.T) *dhcpTree {
 	}
 	stub("ifreload", `{ echo "ifreload state=$(cat "$T_STATE") hook=$([ -e "$T_HOOK" ] && echo present || echo absent) hosts=$(sha256sum < "$T_HOSTS" | cut -c1-16) ifaces=$(sha256sum < "$T_IFACES" | cut -c1-16)"; } >> "$T_LOG"
 [ -n "$T_IFRELOAD_SLEEP" ] && sleep "$T_IFRELOAD_SLEEP"
+if [ -n "$T_IFRELOAD_FAILS" ]; then
+  [ "$(grep -c '^ifreload ' "$T_LOG")" -le "$T_IFRELOAD_FAILS" ] && { echo "error: Another instance of this program is already running." >&2; exit 1; }
+fi
 exit ${T_IFRELOAD_RC:-0}
 `)
 	// show and list-jobs answer from files the test model writes (the bytes of
@@ -85,6 +90,10 @@ show) if [ -f "$T_NETSHOW" ]; then cat "$T_NETSHOW"; exit "$(cat "$T_NETSHOW.rc"
 list-jobs) [ -f "$T_NETJOBS" ] && cat "$T_NETJOBS" ;;
 esac
 exit 0
+`)
+	// sleep is the real one unless a test stubs it (to count or to skip waits).
+	stub("sleep", `[ -n "$T_SLEEP_LOG" ] && { echo "sleep $*" >> "$T_LOG"; exit 0; }
+PATH=/usr/bin:/bin exec sleep "$@"
 `)
 	stub("systemd-run", `echo "systemd-run $*" >> "$T_LOG"; exit 0
 `)
@@ -245,7 +254,8 @@ func TestRevert_NoOpOnCommitted_Mutex(t *testing.T) {
 func TestRevert_NoOpOnOtherStates(t *testing.T) {
 	for _, st := range []string{
 		"reverted:" + tRun + ":" + tIface,
-		"reverting:" + tRun + ":" + tIface,
+		"reverting:" + tRun2 + ":" + tIface, // another run's half-finished revert
+		"reverting:" + tRun + ":vmbr1",
 		"applying:" + tRun2 + ":" + tIface,  // a stale unit of an older run against a later run's state
 		"applying:" + tRun + ":vmbr1",       // the same run id, another interface
 		"committed:" + tRun2 + ":" + tIface, // a later run committed
@@ -282,6 +292,7 @@ func TestRevert_ForceActsOnCommitted(t *testing.T) {
 func TestRevert_FailedReloadLeavesRevertingNotReverted(t *testing.T) {
 	tr := newDHCPTree(t)
 	tr.installRun(tRun, "applying:"+tRun+":"+tIface)
+	tr.boundRevert(tRun, 3, 0)
 	_, _, rc := tr.run(tr.P.RevertScript(tRun), "T_IFRELOAD_RC=1")
 	if rc == 0 {
 		t.Fatal("revert reported success although ifreload failed")
@@ -754,14 +765,12 @@ func TestRelease_OnlyGivesBackItsOwnReservation(t *testing.T) {
 func TestRevert_ForceResumesAHalfFinishedRevert(t *testing.T) {
 	tr := newDHCPTree(t)
 	tr.installRun(tRun, "applying:"+tRun+":"+tIface)
+	tr.boundRevert(tRun, 3, 0)
 	if _, _, rc := tr.run(tr.P.RevertScript(tRun), "T_IFRELOAD_RC=1"); rc == 0 {
 		t.Fatal("setup: the first revert should fail at ifreload")
 	}
 	if got := strings.TrimSpace(tr.read(tr.P.State())); got != "reverting:"+tRun+":"+tIface {
 		t.Fatalf("setup state %q", got)
-	}
-	if _, _, rc := tr.run(tr.P.RevertScript(tRun)); rc != 0 || strings.TrimSpace(tr.read(tr.P.State())) != "reverting:"+tRun+":"+tIface {
-		t.Errorf("the timer's revert (no --force) must leave a reverting state alone")
 	}
 	if _, errOut, rc := tr.run(tr.P.RevertScript(tRun) + " --force"); rc != 0 {
 		t.Fatalf("--force resume: %d %s", rc, errOut)
@@ -1099,5 +1108,158 @@ func TestRunDir_RefusesAnInvalidRunID(t *testing.T) {
 			}()
 			_ = p.RunDir(bad)
 		}()
+	}
+}
+
+// ---- the revert's ifreload retry -----------------------------------------------
+
+// boundRevert rewrites the run's revert.sh with a small retry bound.
+func (tr *dhcpTree) boundRevert(run string, tries, waitSecs int) {
+	tr.t.Helper()
+	tr.write(tr.P.RevertScript(run), renderRevert(tr.P, run, tIface, tries, waitSecs))
+}
+
+func (tr *dhcpTree) count(prefix string) int {
+	n := 0
+	for _, l := range strings.Split(tr.events(), "\n") {
+		if strings.HasPrefix(l, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func (tr *dhcpTree) wantState(want string) {
+	tr.t.Helper()
+	if got := strings.TrimSpace(tr.read(tr.P.State())); got != want {
+		tr.t.Errorf("state = %q, want %q", got, want)
+	}
+}
+
+// runWithin runs a script that might never end: at the deadline its process
+// group is killed and the test fails.
+func (tr *dhcpTree) runWithin(d time.Duration, script string, extra ...string) (stderr string, rc int) {
+	tr.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	c := exec.CommandContext(ctx, "sh", "-c", NodeCommand(script))
+	c.Env = tr.env(extra...)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	var e bytes.Buffer
+	c.Stderr = &e
+	err := c.Run()
+	if ctx.Err() != nil {
+		tr.t.Fatalf("the script did not end within %s", d)
+	}
+	if ee, ok := err.(*exec.ExitError); ok {
+		return e.String(), ee.ExitCode()
+	}
+	must(tr.t, err)
+	return e.String(), 0
+}
+
+// The production script against an ifupdown2 that is busy N times.
+func TestRevert_RetriesAFailingReloadUntilItSucceeds(t *testing.T) {
+	for _, fails := range []int{0, 1, 7} {
+		tr := newDHCPTree(t)
+		tr.installRun(tRun, "applying:"+tRun+":"+tIface)
+		errOut, rc := tr.runWithin(time.Minute, tr.P.RevertScript(tRun), "T_SLEEP_LOG=1", fmt.Sprintf("T_IFRELOAD_FAILS=%d", fails))
+		if rc != 0 {
+			t.Fatalf("fails=%d: revert exited %d: %s", fails, rc, errOut)
+		}
+		tr.wantState("reverted:" + tRun + ":" + tIface)
+		if a, s := tr.count("ifreload "), tr.count("sleep 5"); a != fails+1 || s != fails {
+			t.Errorf("fails=%d: %d attempts and %d waits of 5s", fails, a, s)
+		}
+		// every attempt saw the restored files, the state reverting and no hook
+		for _, l := range strings.Split(tr.events(), "\n") {
+			if strings.HasPrefix(l, "ifreload ") && (!strings.Contains(l, "state=reverting:") || !strings.Contains(l, "hook=absent") || !strings.Contains(l, "ifaces="+sha16(tIfs0))) {
+				t.Errorf("fails=%d: attempt %q", fails, l)
+			}
+		}
+		if got := strings.Count(errOut, "retrying every"); got != min(fails, 1) {
+			t.Errorf("fails=%d: the retry notice was printed %d times", fails, got)
+		}
+	}
+}
+
+// The production bound: 720 attempts, 5s apart, then the failure as before.
+func TestRevert_GivesUpAfterTheBound(t *testing.T) {
+	tr := newDHCPTree(t)
+	tr.installRun(tRun, "applying:"+tRun+":"+tIface)
+	errOut, rc := tr.runWithin(time.Minute, tr.P.RevertScript(tRun), "T_SLEEP_LOG=1", "T_IFRELOAD_RC=1")
+	if rc != 1 || !strings.Contains(errOut, "giving up") {
+		t.Fatalf("revert exited %d: %s", rc, errOut)
+	}
+	if a, s := tr.count("ifreload "), tr.count("sleep 5"); a != 720 || s != 719 {
+		t.Errorf("%d attempts and %d waits, want 720 and 719", a, s)
+	}
+	tr.wantState("reverting:" + tRun + ":" + tIface)
+}
+
+// node.lock is held between the attempts: no commit (and so no other taker of
+// the lock) gets in while the revert waits.
+func TestRevert_HoldsTheLockBetweenAttempts(t *testing.T) {
+	tr := newDHCPTree(t)
+	tr.installRun(tRun, "applying:"+tRun+":"+tIface)
+	tr.boundRevert(tRun, 3, 2)
+	c := exec.Command("sh", "-c", NodeCommand(tr.P.RevertScript(tRun)))
+	c.Env = tr.env("T_IFRELOAD_FAILS=1")
+	must(t, c.Start())
+	for i := 0; tr.count("ifreload ") == 0 && i < 500; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	out, _, rc := tr.run(RenderCommit(tr.P, tRun, tIface, 1))
+	if rc != 11 {
+		t.Errorf("a commit during the retry exited %d (%s), want 11: lock not obtained", rc, out)
+	}
+	if err := c.Wait(); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if out, _, rc := tr.run(RenderCommit(tr.P, tRun, tIface, 1)); rc != 10 {
+		t.Errorf("a commit after the revert exited %d (%s), want 10", rc, out)
+	}
+}
+
+// The verb's abort runs revert.sh over SSH under a 30s bound. Cut off while it
+// retries (its whole process group killed, as sshd does), the timer's later run
+// (no --force) finishes it, and the timer was not stopped.
+func TestRevertNow_CutOffWhileRetryingIsResumedByTheTimer(t *testing.T) {
+	tr := newDHCPTree(t)
+	tr.installRun(tRun, "applying:"+tRun+":"+tIface)
+	must(t, os.Chmod(tr.P.RevertScript(tRun), 0o700))
+	c := exec.Command("sh", "-c", NodeCommand(RenderRevertNow(tr.P, tRun)))
+	c.Env = tr.env("T_IFRELOAD_RC=1")
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	must(t, c.Start())
+	for i := 0; tr.count("ifreload ") == 0 && i < 500; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	must(t, syscall.Kill(-c.Process.Pid, syscall.SIGKILL))
+	_ = c.Wait()
+	tr.wantState("reverting:" + tRun + ":" + tIface)
+	if tr.count("systemctl stop") != 0 {
+		t.Errorf("the timer was stopped: %s", tr.events())
+	}
+	if _, errOut, rc := tr.run(tr.P.RevertScript(tRun)); rc != 0 {
+		t.Fatalf("the timer's revert exited %d: %s", rc, errOut)
+	}
+	tr.wantState("reverted:" + tRun + ":" + tIface)
+}
+
+func TestRevertNow_StopsTheTimerOnlyWhenTheRevertSucceeded(t *testing.T) {
+	for _, c := range []struct {
+		env       string
+		rc, stops int
+	}{{"T_IFRELOAD_RC=0", 0, 1}, {"T_IFRELOAD_RC=1", 1, 0}} {
+		tr := newDHCPTree(t)
+		tr.installRun(tRun, "applying:"+tRun+":"+tIface)
+		tr.boundRevert(tRun, 2, 0)
+		must(t, os.Chmod(tr.P.RevertScript(tRun), 0o700))
+		_, errOut, rc := tr.run(RenderRevertNow(tr.P, tRun), c.env)
+		if rc != c.rc || tr.count("systemctl stop") != c.stops {
+			t.Errorf("%s: rc %d, %d stops, want %d and %d: %s", c.env, rc, tr.count("systemctl stop"), c.rc, c.stops, errOut)
+		}
 	}
 }

@@ -373,7 +373,7 @@ func (op *DHCPEnsure) Preflight(ctx context.Context) error {
 		return err
 	}
 	if u := f.Units(); len(u) > 0 {
-		return fmt.Errorf("a pveforge revert is still pending on the node (%s): it would undo this run; re-run after it has fired (within its --revert-after of being armed)", strings.Join(u, ", "))
+		return fmt.Errorf("a pveforge revert is still pending or retrying on the node (%s): it would undo this run; re-run after it has finished (it fires within its --revert-after of being armed, then retries a failing ifreload -a for about an hour)", strings.Join(u, ", "))
 	}
 	st, stPresent, stErr := f.State()
 	op.preState = ""
@@ -466,7 +466,7 @@ func (op *DHCPEnsure) reserve(ctx context.Context) error {
 		}
 		return fmt.Errorf("refused: held by %s: another run reserved the node's one managed interface after this run read it; %s", held, tail)
 	case 11:
-		return fmt.Errorf("refused: the node-wide lock %s was not obtained in time (another run holds it); %s", op.paths().Lock(), tail)
+		return fmt.Errorf("refused: the node-wide lock %s was not obtained in time (another run, or a revert still retrying, holds it); %s", op.paths().Lock(), tail)
 	}
 	return unknownErr("the reservation exited %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 }
@@ -684,10 +684,10 @@ func (op *DHCPEnsure) Apply(ctx context.Context) error {
 }
 
 // armedErr names the armed dead-man revert in a failure: from the arm on, a
-// definite failure leaves the node to the timer, which restores the pre-apply
-// state at the deadline.
+// definite failure leaves the node to the timer, which starts restoring the
+// pre-apply state at the deadline.
 func (op *DHCPEnsure) armedErr(err error) error {
-	return fmt.Errorf("%w; the dead-man revert is armed and restores the pre-apply state at %s", err, op.Report.RevertDeadline)
+	return fmt.Errorf("%w; the dead-man revert is armed: it starts restoring the pre-apply state at %s, retrying a failing ifreload -a every 5s for about an hour", err, op.Report.RevertDeadline)
 }
 
 // recordBaseline reads the node once more, immediately before the reload is
@@ -748,7 +748,7 @@ func (op *DHCPEnsure) awaitReload(ctx context.Context, run string, until time.Ti
 		if !op.now().Before(until) || ctx.Err() != nil {
 			r.Outcome = "unknown"
 			r.Recover = op.recoverLines(run)
-			return unknownErr("the networking reload was not seen to complete within %s (%s): it may still be running, so nothing is reverted now; the dead-man timer stays armed and restores the pre-apply state at %s unless you confirm the node is converted and stop it", DHCPPhaseReconnect, last, r.RevertDeadline)
+			return unknownErr("the networking reload was not seen to complete within %s (%s): it may still be running, so nothing is reverted now; the dead-man timer stays armed and starts restoring the pre-apply state at %s unless you confirm the node is converted and stop it; while the reload holds ifupdown2 that revert retries every 5s for about an hour, so the node is restored only once the reload ends", DHCPPhaseReconnect, last, r.RevertDeadline)
 		}
 		op.sleep(ctx, 3*time.Second)
 	}
@@ -814,7 +814,7 @@ func (op *DHCPEnsure) record(f *DHCPFacts, ck DHCPChecks) {
 func (op *DHCPEnsure) recoverLines(run string) []string {
 	p := op.paths()
 	return []string{
-		fmt.Sprintf("on the node, as root: %s --force (it also resumes a revert that stopped part-way)", p.RevertScript(run)),
+		fmt.Sprintf("on the node, as root: %s --force (it also resumes a revert that stopped part-way; it waits while another revert is still retrying)", p.RevertScript(run)),
 		fmt.Sprintf("or by hand, in this order: printf 'reverting:%s:%s\\n' > %s; rm -f %s; cp -p %s/hosts %s; cp -p %s/interfaces %s; ifreload -a; printf 'reverted:%s:%s\\n' > %s (under flock %s)",
 			run, op.Iface, p.State(), p.HookFile(), p.RunDir(run), p.Hosts, p.RunDir(run), p.Interfaces, run, op.Iface, p.State(), p.Lock()),
 		fmt.Sprintf("what the reload did: on the node, `journalctl -u networking --since %s` (its output is in the journal, not in a file), and `systemctl show networking -p ExecReload` for its status and times", op.journalSince()),
@@ -947,7 +947,7 @@ func (op *DHCPEnsure) abort(ctx context.Context, run, why string) error {
 	if err != nil || res.ExitCode != 0 {
 		r.Outcome = "unknown"
 		r.Recover = op.recoverLines(run)
-		return unknownErr("%s; reverting now did not complete (%v): the dead-man revert fires at %s", why, errOrExit(err, res), r.RevertDeadline)
+		return unknownErr("%s; reverting now was not seen to complete (%v): it may still be running on the node, retrying a failing ifreload -a every 5s for about an hour with the state left reverting; the dead-man timer (deadline %s) is stopped only by a revert that succeeded, and resumes one that was cut off", why, errOrExit(err, res), r.RevertDeadline)
 	}
 	f := op.readState(ctx, 30*time.Second)
 	if f != nil {

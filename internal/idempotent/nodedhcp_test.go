@@ -344,7 +344,7 @@ func TestPreflight_RefusalsWriteNothing(t *testing.T) {
 		}, "pveforge-dhcp"},
 		{"backup root not owned by root", func(n *fakeNode) { n.dirsOut = "700 johns directory /root/pveforge-dhcp" }, "johns"},
 		{"backup root is a symlink", func(n *fakeNode) { n.dirsOut = "700 root symbolic link /root/pveforge-dhcp" }, "symbolic"},
-		{"a revert pending", func(n *fakeNode) { n.units = []string{RevertUnit(tRun2)} }, "pending"},
+		{"a revert pending", func(n *fakeNode) { n.units = []string{RevertUnit(tRun2)} }, "still pending or retrying on the node"},
 		{"no send host-name", func(n *fakeNode) { n.noSendHostName = true }, "send host-name"},
 		{"no isc client", func(n *fakeNode) { n.noISC = true }, "isc-dhcp-client"},
 		{"missing tool", func(n *fakeNode) { n.missingTool = "flock" }, "flock"},

@@ -190,6 +190,13 @@ corosync.
 and a refusal it finds is exit 4. Without --yes a run that would write asks
 "Proceed? [y/N]" on a terminal; with no terminal it is refused (exit 4).
 
+--revert-after is when the revert STARTS. The files and the hook are restored at
+once; the running configuration follows only when ifreload -a succeeds. While
+another ifupdown2 run holds its lock (a reload still in flight), revert.sh
+retries every 5s, 720 attempts (about an hour), with node.lock held and the state
+reverting, then gives up and leaves it reverting. A commit or a new run in that
+time is refused, and revert.sh --force by hand waits for the lock.
+
 The report's revert_armed=true means the dead-man revert WAS ARMED during the
 run, not that it is still armed: a run that exits 0 has stopped the timer.
 
@@ -197,9 +204,10 @@ Proven live on PVE 9.3.1, on a single standalone node: the client lands in
 networking.service's cgroup, a second run changes nothing, and the dead-man
 revert restores a run whose CLI was killed mid-apply. NOT proven live: survival
 of the client when logind ends the SSH session, or of the run when the session
-drops; a revert firing while a reload is pending; a changed lease, renewal, a
-cluster member, a reboot during a revert; and the timer's 1s accuracy, which was
-set after that run and not re-run live.
+drops; the revert's retry while a reload is still running (the earlier
+one-attempt revert was measured to fail there; the retry has not been run live);
+a changed lease, renewal, a cluster member, a reboot during a revert; and the
+timer's 1s accuracy, which was set after that run and not re-run live.
 
 Not proven by this verb: that the lease address survives a change, what a
 cluster does when it does not, DNS registration (the dns key reports the

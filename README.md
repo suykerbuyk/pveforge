@@ -474,6 +474,16 @@ read back as converted: `outcome` says `reverted` (the revert ran) or
 output carries `rollback=none` and the exact recovery lines
 (`/root/pveforge-dhcp/<run>/revert.sh --force` on the node).
 
+`--revert-after` is when the revert **starts**. The files and the hook are
+restored at once; the running configuration follows only when `ifreload -a`
+succeeds. While another ifupdown2 run holds its lock (the apply's own reload, if
+it is still running), `revert.sh` retries every 5s, 720 attempts (about an
+hour), with `node.lock` held and the state `reverting`, then gives up and leaves
+it `reverting` (resume with `--force`). A commit or a new run in that time is
+refused, and `revert.sh --force` by hand waits for the lock. A revert cut off
+part-way (the verb runs it over SSH under a 30s bound when a check fails) keeps
+its timer, which resumes it.
+
 The report's `revert_armed: true` means the dead-man revert **was armed during
 the run**, not that it is still armed: a run that exits 0 has committed and
 stopped the timer.
@@ -803,9 +813,11 @@ proven** is still owed:
   survives logind ending the SSH session (the control process survived
   `loginctl terminate-session` too, so that test showed nothing) or
   `KillUserProcesses=yes`; that the run survives the session dropping (it never
-  dropped); a revert firing while a reload is still pending; a changed lease, a
-  lease renewal, a cluster member, a reboot during a revert; and the timer's
-  1s accuracy, set after that run and not re-run live.
+  dropped); the revert's retry while a reload is still running (a later run
+  showed the earlier one-attempt revert failing there, and the held reload then
+  applying DHCP over the restored file; the retry has not been run live); a
+  changed lease, a lease renewal, a cluster member, a reboot during a revert;
+  and the timer's 1s accuracy, set after that run and not re-run live.
 - A failed first bootstrap's removal of its own key from root's
   `authorized_keys`: that pmxcfs allows creating `authorized_keys.tmp.*`
   beside `/etc/pve/priv/authorized_keys` and renaming it onto it; that the

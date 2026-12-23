@@ -294,7 +294,7 @@ func TestCompletion(t *testing.T) {
 			if slices.Contains(n.log, "write:revert-now") || slices.Contains(n.log, "write:commit") {
 				t.Errorf("%s: a pending reload must not revert now or commit: %v", k.id, n.wrote())
 			}
-			if op.Report.Outcome != "unknown" || !strings.Contains(err.Error(), "stays armed") || len(op.Report.Recover) == 0 {
+			if op.Report.Outcome != "unknown" || !strings.Contains(err.Error(), "stays armed and starts restoring") || !strings.Contains(err.Error(), "restored only once the reload ends") || len(op.Report.Recover) == 0 {
 				t.Errorf("%s: outcome %q recover %v err %v", k.id, op.Report.Outcome, op.Report.Recover, err)
 			}
 		}

@@ -155,8 +155,8 @@ commit. Everything below is relative to that source distribution (up to commit
   this run sent when others ran alongside. Proven live on PVE 9.3.1 (single
   standalone node): the client lands in networking.service's cgroup and
   `reload_status` was 0. Not proven: that it survives logind ending the SSH
-  session, that the run survives the session dropping, or a revert firing while
-  a reload is pending.
+  session, that the run survives the session dropping, or the revert's retry
+  while a reload is still running (see Fixed).
 
 - **A missing, failing or WRONG roster passphrase on a command that writes now
   exits 4, not 1.** The roster passphrase is settled before anything is written,
@@ -184,6 +184,18 @@ commit. Everything below is relative to that source distribution (up to commit
   first SSH use and still exits 1.
 
 ### Fixed
+
+- **The `network dhcp ensure` dead-man revert no longer gives up when the
+  apply's own reload is still running.** Measured live (PVE 9.3.1): ifupdown2
+  refused `revert.sh`'s `ifreload -a` ("Another instance of this program is
+  already running"), the one-shot timer was spent, and the held reload then
+  applied DHCP over the restored static file. `revert.sh` now retries a failing
+  `ifreload -a` every 5s, 720 attempts (about an hour), with the node lock held
+  and the state `reverting`; so `--revert-after` is when the revert starts, not
+  when the node is back. A revert cut off part-way (the verb's own abort runs it
+  over SSH under a 30s bound) is resumed by the timer, which the verb now stops
+  only after a revert that succeeded. Tested with the real script under `sh`
+  against a stub `ifreload`; the retry has not been run live.
 
 - **`vm snapshot create` on a stopped guest now exits 0.** It used to take the
   snapshot and then exit 1 ("no vm state captured (vmstate=0)"), because it
