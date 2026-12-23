@@ -16,10 +16,7 @@ func docAnchor(t *testing.T, surface, text, expr string) {
 	}
 }
 
-const (
-	anchorCompound = `base-<T>-[^\n]*/vm-<vmid>-`
-	anchorKeep     = `KEEP THE\s+VOLUME`
-)
+const anchorCompound = `base-<T>-[^\n]*/vm-<vmid>-`
 
 func TestStorageFreeOrphans_DocsSayCompoundVolid(t *testing.T) {
 	readme, err := os.ReadFile("../../README.md")
@@ -36,11 +33,9 @@ func TestStorageFreeOrphans_DocsSayCompoundVolid(t *testing.T) {
 	}
 	long := newStorageFreeOrphansCmd().Long
 
-	docAnchor(t, "README row", string(readme), "(?m)^\\| `storage free-orphans <target> <storage> <vmid>` \\|[^\\n]*`zfspool`[^\\n]*"+anchorKeep)
-	docAnchor(t, "README owed list", string(readme), "(?s)`storage free-orphans` on a ZFS linked clone.*L1,.*L2,.*L3,.*L4,.*L5,.*owed a live run")
-	docAnchor(t, "man page", string(man), `(?s)\(status type zfspool\) only, a leaked linked clone's compound volid\nbase-<T>-<name>/vm-<vmid>-<name>.*KEEP THE\nVOLUME of a leaked ZFS linked clone`)
+	docAnchor(t, "README row", string(readme), "(?m)^\\| `storage free-orphans <target> <storage> <vmid>` \\|[^\\n]*`zfspool`[^\\n]*proven live on one configuration only")
+	docAnchor(t, "man page", string(man), `(?s)\(status type zfspool\) only, a leaked linked clone's compound volid\nbase-<T>-<name>/vm-<vmid>-<name>`)
 	docAnchor(t, "Long", long, `(?s)zfspool\).*only.*`+anchorCompound)
-	docAnchor(t, "Long keep", long, anchorKeep)
 	docAnchor(t, "Long scope", long, `(?s)On a SHARED storage the scanner re-reads.*skipped,\s+a note\s+says so on stderr.*On an unshared storage a status that cannot be\s+read or carries no type is the existing fatal refusal`)
 	docAnchor(t, "CHANGES scope", string(changes), `(?s)On shared\s+storage, if the scanner's own second read.*on unshared storage a status that cannot be read or has no type is the\s+existing fatal refusal`)
 	docAnchor(t, "Long never base", long, `never selected and never deleted`)

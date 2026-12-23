@@ -221,10 +221,12 @@ fails or carries no type, compound volids are skipped, a note says so on stderr,
 and every other candidate proceeds. On an unshared storage a status that cannot be
 read or carries no type is the existing fatal refusal: nothing is freed.
 
-The compound case is proven offline only: how a real PVE lists a leaked clone and
-how it answers the delete are owed a live run. Until that is recorded, KEEP THE
-VOLUME of a leaked ZFS linked clone and escalate to the pveforge operator with its
-exact volid.
+The compound case is proven live on PVE 9.3.1, on a single standalone node with a
+file-backed, unshared zfspool: PVE listed the leaked clone in that shape and the
+delete freed only the clone. NOT proven: shared storage or the cluster path on a
+live cluster, another PVE minor, a disk-backed or encrypted pool, PVE's refusal
+to delete a base in use (none was sent), guest IO in a surviving clone, and a
+clone leaked by an aborted destroy rather than by moving its config aside.
 
 Needs root SSH and the roster token. Refuses a non-quorate node before any
 delete; quorum is necessary but not sufficient, so do not run it concurrently

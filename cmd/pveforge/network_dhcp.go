@@ -56,20 +56,22 @@ func (s rootNodeShell) Redial(ctx context.Context) error { return s.a.Redial(ctx
 
 // dhcpReport is what `network dhcp ensure` renders: through ONE kvjson.Render.
 type dhcpReport struct {
-	Target              string   `json:"target"`
-	Iface               string   `json:"iface"`
-	Outcome             string   `json:"outcome"`
-	Changed             bool     `json:"changed"`
-	DryRun              bool     `json:"dry_run,omitempty"`
-	Address             string   `json:"address,omitempty"`
-	MAC                 string   `json:"mac,omitempty"`
-	FQDN                string   `json:"fqdn,omitempty"`
-	LeaseExpires        string   `json:"lease_expires,omitempty"`
-	LeaseDomain         string   `json:"lease_domain,omitempty"`
-	ClientPID           string   `json:"client_pid,omitempty"`
-	ClientUnit          string   `json:"client_unit,omitempty"`
-	ReloadStatus        *int     `json:"reload_status,omitempty"`
-	HookSHA256          string   `json:"hook_sha256,omitempty"`
+	Target       string `json:"target"`
+	Iface        string `json:"iface"`
+	Outcome      string `json:"outcome"`
+	Changed      bool   `json:"changed"`
+	DryRun       bool   `json:"dry_run,omitempty"`
+	Address      string `json:"address,omitempty"`
+	MAC          string `json:"mac,omitempty"`
+	FQDN         string `json:"fqdn,omitempty"`
+	LeaseExpires string `json:"lease_expires,omitempty"`
+	LeaseDomain  string `json:"lease_domain,omitempty"`
+	ClientPID    string `json:"client_pid,omitempty"`
+	ClientUnit   string `json:"client_unit,omitempty"`
+	ReloadStatus *int   `json:"reload_status,omitempty"`
+	HookSHA256   string `json:"hook_sha256,omitempty"`
+	// RevertArmed means the revert was armed during the run, not that it is
+	// still armed: a successful run stops the timer.
 	RevertArmed         bool     `json:"revert_armed"`
 	E1                  string   `json:"e1"`
 	E2                  string   `json:"e2"`
@@ -187,6 +189,17 @@ corosync.
 --dry-run reads and judges everything and prints the plan: it writes nothing,
 and a refusal it finds is exit 4. Without --yes a run that would write asks
 "Proceed? [y/N]" on a terminal; with no terminal it is refused (exit 4).
+
+The report's revert_armed=true means the dead-man revert WAS ARMED during the
+run, not that it is still armed: a run that exits 0 has stopped the timer.
+
+Proven live on PVE 9.3.1, on a single standalone node: the client lands in
+networking.service's cgroup, a second run changes nothing, and the dead-man
+revert restores a run whose CLI was killed mid-apply. NOT proven live: survival
+of the client when logind ends the SSH session, or of the run when the session
+drops; a revert firing while a reload is pending; a changed lease, renewal, a
+cluster member, a reboot during a revert; and the timer's 1s accuracy, which was
+set after that run and not re-run live.
 
 Not proven by this verb: that the lease address survives a change, what a
 cluster does when it does not, DNS registration (the dns key reports the

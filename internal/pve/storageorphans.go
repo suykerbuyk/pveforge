@@ -284,9 +284,9 @@ func (c *Client) configVolids(ctx context.Context, vmid int, snapshot, path stri
 // the separate row "<storage>:base-<tpl>-disk-N" (parent null) and `zfs get
 // origin` of the clone reads "<pool>/base-<tpl>-disk-N@__base__". With the clone
 // present `storage orphans` listed no orphan; after `vm destroy` of the clone
-// the base and its @__base__ remained. Not measured: a linked-clone disk left
-// behind after its VM's config is gone; see task
-// pveforge-free-orphans-leaked-zfs-linked-clone-gap.
+// the base and its @__base__ remained. A linked-clone disk left behind after its
+// VM's config is gone kept that volid (PVE 9.3.1, one standalone node,
+// 2026-12-22); see task pveforge-free-orphans-leaked-zfs-linked-clone-gap.
 func (c *Client) ClaimedVolumes(ctx context.Context, node string, vmid int) (map[string]bool, error) {
 	if node == "" {
 		return nil, fmt.Errorf("claimed volumes for vmid %d: node is required", vmid)
@@ -649,7 +649,8 @@ func (c *Client) orphanVolumesToken(ctx context.Context, node, storage string) (
 // quorum-short / not-yet-replicated residual is the CALLER's gate (Unit 3), not
 // closed here; (c) the linked-clone identity, measured on lvmthin and on ZFS
 // (item 79; see ClaimedVolumes); a linked-clone disk left behind after its VM's
-// config is gone was not measured. It is NOT "C3 closed" unconditionally.
+// config is gone was measured live on an unshared ZFS pool of one standalone
+// node only, never on a cluster. It is NOT "C3 closed" unconditionally.
 //
 // completeVMIDs: a nil slice is REFUSED (it is a dropped NodeVMIDs error); a
 // non-nil EMPTY slice is accepted and means a genuinely zero-QEMU node — NO VM
@@ -738,8 +739,9 @@ func (c *Client) orphanVolumesWithVMList(ctx context.Context, node, storage stri
 // orphan volumes matching vm-699-*") and the base and its @__base__ remained.
 // A linked-clone disk left behind after its VM's config is gone is selected by
 // narrowToVMIDPrefix's compound rule (zfspool only, see there); that PVE lists
-// it that way, and how it answers the delete, is read from PVE's source and
-// NOT yet measured live (README, "owed a live run": L1-L5).
+// it that way, and how it answers the delete, was read from PVE's source and
+// measured live on PVE 9.3.1, single standalone node, file-backed unshared pool
+// only (README, "Not yet verified on a live host", names what is not).
 //
 // This is the ADVISORY, token-sourced variant and keeps the short-list hazard
 // above; the destructive free (pveforge-storage-volume-tracking's

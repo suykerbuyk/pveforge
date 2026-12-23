@@ -272,9 +272,12 @@ sha256sum %s/interfaces %s/hosts
 }
 
 // RenderArm arms the dead-man timer: it runs the run's revert.sh once,
-// revertAfterSecs from now, as the transient unit RevertUnit(run).
+// revertAfterSecs from now, as the transient unit RevertUnit(run). AccuracySec=1s
+// because systemd's default (1min) lets a timer fire up to a minute after the
+// reported revert_deadline (measured live: 23s late). That property itself was
+// NOT re-run live.
 func RenderArm(p DHCPPaths, run string, revertAfterSecs int) string {
-	return fmt.Sprintf("%s\nsystemd-run --on-active=%ds --unit=%s %s\n", TagArm, revertAfterSecs, RevertUnit(run), q(p.RevertScript(run)))
+	return fmt.Sprintf("%s\nsystemd-run --on-active=%ds --timer-property=AccuracySec=1s --unit=%s %s\n", TagArm, revertAfterSecs, RevertUnit(run), q(p.RevertScript(run)))
 }
 
 // RenderReserve is the FIRST node-side write of a run: an atomic

@@ -103,9 +103,15 @@ commit. Everything below is relative to that source distribution (up to commit
   read-back made after the commit passes. One managed interface per node; a
   corosync ring on the interface is refused without `--allow-ring-on-dhcp` and
   warned about on every run; after a commit there is no automatic rollback and
-  the output prints the manual recovery. A changed lease, DNS registration and
-  survival of a reboot are not proven; a reboot during a revert leaves it
-  half-finished (see the README). Exit 3 and 4 as for the other root-SSH writes.
+  the output prints the manual recovery. The report's `revert_armed` means the
+  revert was armed during the run, not that it still is. The revert timer is set
+  to `AccuracySec=1s`: with systemd's default of 1min it could fire up to a
+  minute after the reported `revert_deadline` (measured live: 23s late); that
+  property was not re-run live. Proven live on PVE 9.3.1 (single standalone
+  node): the normal run, the no-op re-run and the dead-man revert after the CLI
+  was killed mid-apply. A changed lease, lease renewal, a cluster member, DNS
+  registration and survival of a reboot are not proven; a reboot during a revert
+  leaves it half-finished (see the README). Exit 3 and 4 as for the other root-SSH writes.
   New man pages `pveforge-network-dhcp(1)` and `pveforge-network-dhcp-ensure(1)`.
 
 ### Changed
@@ -122,9 +128,11 @@ commit. Everything below is relative to that source distribution (up to commit
   proceed; on unshared storage a status that cannot be read or has no type is the
   existing fatal refusal (nothing is freed). The
   freed list prints the volid verbatim; the delete sends it with `%2F`. No report
-  key, schema or exit code changes. Tested offline only; the live proof is owed
-  (README), so until it is recorded keep the volume of a leaked ZFS linked clone
-  and escalate with its exact volid.
+  key, schema or exit code changes. Proven live on PVE 9.3.1 (single standalone
+  node, file-backed unshared `zfspool`): only the leaked clone was freed. Not
+  proven: shared storage or the cluster path on a live cluster, another PVE
+  minor, a disk-backed or encrypted pool, the base-in-use refusal, guest IO in a
+  surviving clone, a leak from an aborted destroy (README).
 
 - **`network dhcp ensure` applies the new interface with `systemctl --no-block
   reload networking`, not a detached `setsid -f ifreload -a`.** networking.service
@@ -144,7 +152,11 @@ commit. Everything below is relative to that source distribution (up to commit
   pinned to `LC_ALL=C`; supported: systemd >= 247 (`--timestamp=us+utc`) with
   C-locale timestamps, anything else is refused in the plan pass. `reload_status`
   is the unit's record of the LAST reload and is not attributable to the reload
-  this run sent when others ran alongside.
+  this run sent when others ran alongside. Proven live on PVE 9.3.1 (single
+  standalone node): the client lands in networking.service's cgroup and
+  `reload_status` was 0. Not proven: that it survives logind ending the SSH
+  session, that the run survives the session dropping, or a revert firing while
+  a reload is pending.
 
 - **A missing, failing or WRONG roster passphrase on a command that writes now
   exits 4, not 1.** The roster passphrase is settled before anything is written,

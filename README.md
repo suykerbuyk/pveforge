@@ -8,9 +8,11 @@ such as root-only VM config fields like `args` (`docs/prd.md` §3).
 
 **Status:** under active development. Specific behaviours have been checked
 against a two-node PVE 9.2.11 cluster: the API-doc tree `discover` reads, and
-`args` being root-only. Much of the PVE behaviour it relies on is still owed a
-live check: see [Not yet verified on a live host](#not-yet-verified-on-a-live-host).
-The design and the evidence behind it are in [`docs/prd.md`](docs/prd.md).
+`args` being root-only; and parts of `network dhcp ensure` and of `storage
+free-orphans` against a single PVE 9.3.1 node. Much of the PVE behaviour it
+relies on is still owed a live check: see [Not yet verified on a live
+host](#not-yet-verified-on-a-live-host). The design and the evidence behind it
+are in [`docs/prd.md`](docs/prd.md).
 
 ## Why
 
@@ -72,7 +74,7 @@ libc's (no `nsswitch` mDNS/NIS modules).
 | `network set`, `network bridge create` / `destroy` | Change node-level network interfaces |
 | `network dhcp ensure <target> <iface> [--dry-run] [--yes] [--revert-after DUR] [--allow-ring-on-dhcp] [--fqdn NAME]` | Bring a node's interface to DHCP, sending its hostname, and prove it by reading the node back (as root over SSH): backs up the interfaces and hosts files, arms a dead-man revert, installs a hook that keeps the node's own-name `/etc/hosts` line on its lease, and reports success (exit 0) only after a read-back made after the commit passes. See [Converting a node to DHCP](#converting-a-nodes-interface-to-dhcp) |
 | `storage orphans` | Diff claimed against actual storage volumes |
-| `storage free-orphans <target> <storage> <vmid>` | Destructive. Free a destroyed VM's unclaimed `vm-<vmid>-*` volumes and, on a `zfspool` storage only, a leaked linked clone's compound volid `base-<T>-…/vm-<vmid>-…` (never the base); the freed volids are printed verbatim. The compound case is tested offline only: **until its live proof is recorded, KEEP THE VOLUME of a leaked ZFS linked clone and escalate to the pveforge operator with the exact volid** |
+| `storage free-orphans <target> <storage> <vmid>` | Destructive. Free a destroyed VM's unclaimed `vm-<vmid>-*` volumes and, on a `zfspool` storage only, a leaked linked clone's compound volid `base-<T>-…/vm-<vmid>-…` (never the base); the freed volids are printed verbatim. The compound case is proven live on one configuration only (PVE 9.3.1, a single standalone node, an unshared `zfspool`); see [Not yet verified on a live host](#not-yet-verified-on-a-live-host) for what is not |
 | `storage create` | Create a cluster-wide storage definition, idempotently; refuses a differing one |
 | `discover …` | Describe PVE's own object schemas, or a pveforge device type |
 | `api get` / `post` / `put` / `delete` | Raw PVE REST passthrough |
@@ -438,7 +440,7 @@ the node lock (if another run holds it, this one is refused with exit 4 and has
 written nothing); it backs up `/etc/network/interfaces` and
 `/etc/hosts` into `/root/pveforge-dhcp/<run>/`; arms a **dead-man revert** that
 restores both files and removes the hook by itself `--revert-after` after
-(default 5m, never less than the post-apply budget of 4m5s); installs the hook
+(default 5m, never less than the post-apply budget of 4m5s; the timer's accuracy is set to 1s); installs the hook
 `/etc/dhcp/dhclient-exit-hooks.d/pveforge-hosts`; rewrites the stanza; reloads
 with `systemctl --no-block reload networking` (networking.service runs `ifreload -a`, so the DHCP client is started inside that unit's cgroup and not the SSH session's scope; the reload's output is in the node's journal, `journalctl -u networking`), waits for that reload to complete, then reads the node back and requires, together:
 the stanza is `inet dhcp` and nothing else in the file changed; the real
@@ -471,6 +473,10 @@ read back as converted: `outcome` says `reverted` (the revert ran) or
 `converted_unverified`. After a commit there is **no automatic rollback**: the
 output carries `rollback=none` and the exact recovery lines
 (`/root/pveforge-dhcp/<run>/revert.sh --force` on the node).
+
+The report's `revert_armed: true` means the dead-man revert **was armed during
+the run**, not that it is still armed: a run that exits 0 has committed and
+stopped the timer.
 
 Limitations, stated rather than hidden:
 
@@ -779,17 +785,27 @@ signal kills the process immediately. The kernel releases any lock it held.
 
 ## Not yet verified on a live host
 
-These rest on PVE's documentation or source, not yet on observation. Each is
-owed to the nested PVE test harness:
+What this section calls unverified rests on PVE's documentation or source, or
+on tests against fakes, not yet on observation, and is owed to the nested PVE
+test harness. In the bullets that have them, what is marked **Proven live** has
+been observed, on the configuration it names, and only what follows **Not
+proven** is still owed:
 
-- `network dhcp ensure`: the whole verb. Its scripts are run with the real
-  `/bin/sh` and `flock` in tests, and its flow against an in-process SSH fake,
-  but never against a PVE node: the real `ifreload` and `dhclient` events of a
-  static-to-DHCP reload and of the revert, the session dropping when the
-  address changes, and that the reload keeps the client alive after the SSH
-  session that sent it ends on a real node (`systemctl --no-block reload
-  networking` is proven offline against a real systemd user manager only), are
-  owed a live run.
+- `network dhcp ensure`. **Proven live** on PVE 9.3.1 (ifupdown2
+  3.3.0-1+pmx12), on a single standalone node: from a static start the reload
+  through `systemctl --no-block reload networking` completed with status 0 and
+  left the DHCP client in networking.service's own cgroup; a normal run exited
+  0; a second run changed nothing; and, with the CLI killed mid-apply, the
+  dead-man revert restored both files, removed the hook and stopped the client,
+  and a later run converted again. No other interface changed, a weak witness:
+  the node's one other bridge had no ports, and events were captured for the
+  first conversion and the no-op run only. **Not proven:** that the client
+  survives logind ending the SSH session (the control process survived
+  `loginctl terminate-session` too, so that test showed nothing) or
+  `KillUserProcesses=yes`; that the run survives the session dropping (it never
+  dropped); a revert firing while a reload is still pending; a changed lease, a
+  lease renewal, a cluster member, a reboot during a revert; and the timer's
+  1s accuracy, set after that run and not re-run live.
 - A failed first bootstrap's removal of its own key from root's
   `authorized_keys`: that pmxcfs allows creating `authorized_keys.tmp.*`
   beside `/etc/pve/priv/authorized_keys` and renaming it onto it; that the
@@ -828,14 +844,16 @@ owed to the nested PVE test harness:
 - The text iproute2's `ip` and `bridge` print for an interface that does not
   exist, which the network checks read.
 - `storage free-orphans` on a ZFS linked clone whose VM config is gone (the
-  compound volid): L1, PVE lists the leaked clone as
-  `<storage>:base-<T>-disk-N/vm-<C>-disk-M` with `vmid` C after C's config is
-  gone; L2, the delete with the escaped `%2F` path frees only the clone, through
-  the deployed router; L3, the base's `@__base__` bookkeeping afterwards (C gone,
-  a second clone D untouched); L4, a leaked clone of a template that has other
-  running clones frees only the clone; L5, `storage orphans` lists the leaked
-  compound volid before the free. All five are owed a live run on a real
-  `zfspool`.
+  compound volid). **Proven live** on PVE 9.3.1, on a single standalone node
+  with a file-backed, unshared `zfspool`: PVE listed the leaked clone as
+  `<storage>:base-<T>-disk-N/vm-<C>-disk-M` with `vmid` C; `storage orphans`
+  listed it; the delete with the escaped `%2F` path freed only the clone; the
+  base and a second, running clone were untouched and the base's clone
+  bookkeeping followed. **Not proven:** shared storage or the cluster path on a
+  live cluster; another PVE minor; a disk-backed or encrypted pool; PVE's
+  refusal to delete a base in use (no base delete was sent); guest IO in the
+  surviving clone (its disk was empty); a clone leaked by an aborted destroy
+  rather than by moving its config aside.
 - `storage orphans`: how linked clones' volumes are identified. **Do not treat
   its output as safe to delete without checking.**
 - The exact error answers of network bridge and interface changes.

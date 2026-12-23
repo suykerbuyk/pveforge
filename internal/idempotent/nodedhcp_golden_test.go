@@ -1,6 +1,7 @@
 package idempotent
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -9,7 +10,9 @@ import (
 // sha256 of their output for fixed arguments. The hashes were recorded from
 // main 80f440f BEFORE the unit's first edit (2026-12-21, by running these same
 // calls on the unmodified tree). They are never regenerated: a changed renderer
-// is a changed contract, and this test says so by name.
+// is a changed contract, and this test says so by name. RenderArm has since
+// gained one property on purpose (AccuracySec=1s): its 80f440f hash is still
+// checked, against its output with exactly that argument removed.
 func TestGolden_TheUnchangedRenderersAreByteStableSince80f440f(t *testing.T) {
 	p := DefaultDHCPPaths()
 	const run = "20261221T120000Z-abc123"
@@ -20,7 +23,7 @@ func TestGolden_TheUnchangedRenderersAreByteStableSince80f440f(t *testing.T) {
 		{"RenderRelease", RenderRelease(p, run, "vmbr0"), "be10269fc52a9ea929b4254cd28070406b4b3fdf23bccea17d1a880b819da69e"},
 		{"RenderPrep", RenderPrep(p, run), "7365c017d47ba70791f652de61b63733f95ac643c298f8d715f5961c265ed729"},
 		{"RenderHook", RenderHook(p, run, "vmbr0", "node1.example.net", "node1"), "6749aba15698166b55d1bcad682db800077410b3ca3e1d8f10411f46e73c3123"},
-		{"RenderArm", RenderArm(p, run, 300), "4f580224c62d065559b0e34731c379d48247b115ad894ca37cf541f5db47f554"},
+		{"RenderArm less AccuracySec", strings.Replace(RenderArm(p, run, 300), " --timer-property=AccuracySec=1s", "", 1), "4f580224c62d065559b0e34731c379d48247b115ad894ca37cf541f5db47f554"},
 		{"RenderRevertNow", RenderRevertNow(p, run), "4bd1a73e1441653dae48695b289d34741bee44f2fd916c3aa8400aec19bbc45a"},
 		{"RenderPrune", RenderPrune(p, []string{run, "20261201T120000Z-000001"}), "15f33d0a782c7ba47044c6d7e428ed1cfd5d69126d03933ce5c3ec48d9882788"},
 		{"Manifest", Manifest(run, "vmbr0", "node1.example.net", "a", "b", "c", "d", "e"), "cbc42bbf08278e71db98d2a6eca54981a2fdb20abb9efe6fc282168819f3a433"},
@@ -49,5 +52,17 @@ func TestGolden_ThePhaseBudgetsAreUnchanged(t *testing.T) {
 		if c.got != c.want {
 			t.Errorf("%s = %s, was %s at 80f440f", c.name, c.got, c.want)
 		}
+	}
+}
+
+// The dead-man timer must fire when the reported revert_deadline says: without
+// AccuracySec systemd may fire a transient timer up to 1min late (measured
+// live: 23s after the deadline). The whole script is literal, so dropping,
+// moving or mistyping the property fails here.
+func TestRenderArm_TimerAccuracyIsOneSecond(t *testing.T) {
+	const run = "20261221T120000Z-abc123"
+	const want = "# pveforge:arm\nsystemd-run --on-active=300s --timer-property=AccuracySec=1s --unit=pveforge-dhcp-revert-20261221T120000Z-abc123 '/root/pveforge-dhcp/20261221T120000Z-abc123/revert.sh'\n"
+	if got := RenderArm(DefaultDHCPPaths(), run, 300); got != want {
+		t.Errorf("RenderArm:\n got %q\nwant %q", got, want)
 	}
 }
