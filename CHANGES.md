@@ -75,11 +75,37 @@ commit. Everything below is relative to that source distribution (up to commit
   release) is `incomparable` (the older file lacks the new surfaces) with no
   breaking finding.
 
-## Unreleased
+## v0.2.0 (2026-12-23)
+
+Everything below is relative to v0.1.0.
 
 ### Breaking
 
-- none
+- **A missing, failing or WRONG roster passphrase on a command that writes now
+  exits 4, not 1.** The roster passphrase is settled before anything is written,
+  so it is a refusal ("refused before anything was written"), as it already was
+  for `bootstrap`, `exec`, `roster import-token`, `roster pin-tls` and
+  `roster rekey`. It now holds for every other command that writes and resolves
+  the passphrase: `vm create|set|destroy`, `vm snapshot create|delete|rollback`,
+  `network bridge create|destroy`, `network set`,
+  `storage set-content|alloc|create|free-orphans`, `user ensure`, `group ensure`,
+  `acl grant`, `acl enable-vm-destroy`, `api post|put|delete`, and the ten
+  `harness` write commands (`build`, `golden`, `probe`, `reset`,
+  `vm destroy|shutdown|stop`, `vm snapshot create|delete|rollback`): 30 commands
+  (and the new `network dhcp ensure` behaves the same). A
+  script that checks for exit 1 on a missing or wrong passphrase on one of them now
+  sees 4. "Missing or failing" is no passphrase source and no terminal, a helper
+  that exits nonzero, times out, prints nothing or prints more than one line; "wrong"
+  is a roster that exists and a passphrase that does not open it (from the variable,
+  the helper or the prompt). Read commands are unchanged (exit 1), and so are a
+  corrupt or unreadable roster, a truncated secret and a target that is not in the
+  roster (exit 1 on those 30). It is listed as Breaking because a consumer keyed on
+  `1` sees different behaviour, although `pveforge schema diff` cannot report it: no
+  exit status is added to any command's set (all 30 already could exit 4). Two limits: age cannot tell a corrupted wrapped-key
+  line of a secret from a wrong passphrase, so a roster damaged exactly there reports
+  a wrong passphrase (still before any write); and a roster edited by hand so that a
+  target's SSH key is sealed under another passphrase than its token is found at the
+  first SSH use and still exits 1.
 
 ### Added
 
@@ -91,28 +117,57 @@ commit. Everything below is relative to that source distribution (up to commit
   `PVEFORGE_ROSTER_PASSPHRASE` is not set, ahead of the prompt; a failing helper
   is a refusal, never a prompt. Removed from `exec`'s command's environment.
   Additive in `schema diff`. A failing helper is exit 4 on a command that
-  writes and exit 1 on a read command (see Changed below: the first version of
-  this entry left a write command's helper failure at exit 1).
-- **`pveforge network dhcp ensure <target> <iface>`** (mutating): brings one
-  interface of a node to `inet dhcp` with its hostname sent, as root over SSH,
-  and proves it by reading the node back. It backs up the interfaces and hosts
-  files, arms a dead-man revert that is mutually exclusive with the commit
-  (a node-wide `flock` and one state file), installs a dhclient exit hook that
-  keeps the node's own-name `/etc/hosts` line on its lease (only while the state
-  names its own run and interface live), reloads, and exits 0 only after a
-  read-back made after the commit passes. One managed interface per node; a
-  corosync ring on the interface is refused without `--allow-ring-on-dhcp` and
-  warned about on every run; after a commit there is no automatic rollback and
-  the output prints the manual recovery. The report's `revert_armed` means the
-  revert was armed during the run, not that it still is. The revert timer is set
-  to `AccuracySec=1s`: with systemd's default of 1min it could fire up to a
-  minute after the reported `revert_deadline` (measured live: 23s late); that
-  property was not re-run live. Proven live on PVE 9.3.1 (single standalone
-  node): the normal run, the no-op re-run and the dead-man revert after the CLI
-  was killed mid-apply. A changed lease, lease renewal, a cluster member, DNS
-  registration and survival of a reboot are not proven; a reboot during a revert
-  leaves it half-finished (see the README). Exit 3 and 4 as for the other root-SSH writes.
-  New man pages `pveforge-network-dhcp(1)` and `pveforge-network-dhcp-ensure(1)`.
+  writes (see Breaking) and exit 1 on a read command.
+- **`pveforge network dhcp ensure <target> <iface>`** (mutating; exits 3 and 4):
+  brings one interface of a node to `inet dhcp` with its hostname sent, as root
+  over SSH, and proves it by reading the node back. It backs up the interfaces
+  and hosts files, arms a dead-man revert that is mutually exclusive with the
+  commit (a node-wide `flock` and one state file), installs a dhclient exit hook
+  that keeps the node's own-name `/etc/hosts` line on its lease (only while the
+  state names its own run and interface live), and exits 0 only after a
+  read-back made after the commit passes. New man pages
+  `pveforge-network-dhcp(1)` and `pveforge-network-dhcp-ensure(1)`.
+  - It applies the change with `systemctl --no-block reload networking`, so
+    networking.service runs `ifreload -a` and the DHCP client lives in that
+    unit's cgroup, not the SSH session's scope. A node whose unit cannot do that
+    (not active, a queued job on it, no reload command, cgroup v1, a delegated
+    or non-oneshot unit, the interface in `EXCLUDE_INTERFACES`, extra
+    `ifreload` arguments) is refused before anything is written (exit 4). A
+    reload not seen to complete in the 90 s verify window is exit 3 with the
+    revert still armed. Supported: systemd >= 247 with C-locale timestamps.
+    `reload_status` is the unit's record of the LAST reload and is not
+    attributable to this run's when others ran alongside.
+  - `--revert-after` is when the dead-man revert starts, not when the node is
+    back: `revert.sh` retries a failing `ifreload -a` every 5s, 720 attempts
+    (about an hour), with the node lock held and the state `reverting`, because
+    ifupdown2 refuses a second run while the apply's own reload is still going.
+    A revert cut off part-way is resumed by the timer, which the verb stops only
+    after a revert that succeeded. The timer is set to `AccuracySec=1s`. The
+    report's `revert_armed` means the revert was armed during the run, not that
+    it still is.
+  - One managed interface per node; a corosync ring on the interface is refused
+    without `--allow-ring-on-dhcp` and warned about on every run; after a commit
+    there is no automatic rollback and the output prints the manual recovery.
+  - Proven live with `hack/liveproof` on one standalone PVE 9.3.1 node, every
+    check passing in two runs: the client's cgroup; termination of a separate
+    root SSH control session: its process died while the DHCP client kept the
+    same PID and start time (this did not terminate the ensuring session); exit
+    0 although the run's connection was destroyed while the reload was pending;
+    no other interface going down; a no-op second run; and the dead-man revert
+    after the CLI was killed, while the reload was queued, and while it held
+    ifupdown2 (the retry), each timer firing within 5s of its deadline. Each
+    observed L7d outage also left one observer root SSH session orphaned on the
+    node; the liveproof script does not end that session.
+  - Not proven: a changed lease address, lease renewal, a cluster member, a
+    reboot during a revert (it is left half-finished), `KillUserProcesses=yes`,
+    a DHCP server that does not answer, a hung `ifreload`, real hardware
+    attached to another bridge, DNS registration and survival of a reboot.
+    Resuming a cut-off revert and giving up after 720 attempts are tested
+    offline only.
+- **The nested test harness has ZFS storage**: each nested node gets a data disk
+  holding `pvhpool`, registered as the `zfspool` storage `pvh-zfs`, and the
+  acceptance checks require it. `harness golden` and `harness reset` gain
+  `--no-zfs` for a build made without it.
 
 ### Changed
 
@@ -134,68 +189,11 @@ commit. Everything below is relative to that source distribution (up to commit
   minor, a disk-backed or encrypted pool, the base-in-use refusal, guest IO in a
   surviving clone, a leak from an aborted destroy (README).
 
-- **`network dhcp ensure` applies the new interface with `systemctl --no-block
-  reload networking`, not a detached `setsid -f ifreload -a`.** networking.service
-  runs `ifreload -a` itself, so the DHCP client it starts lives in that unit's
-  cgroup instead of the SSH session's scope, which the end of the session could
-  tear down. The report's `strategy` value is now `systemctl-reload-networking`
-  (was `detached-ifreload`). The reload's output is in the node's journal
-  (`journalctl -u networking --since <run start>`), no longer in
-  `ifreload.log`. A node whose networking.service cannot do this (not active, a
-  queued job on it, no reload command, cgroup v1, a delegated or non-oneshot
-  unit, the interface in `EXCLUDE_INTERFACES`, extra `ifreload` arguments) is
-  now refused before anything is written (exit 4); a node that was converted
-  before is not. A reload not seen to complete in the 90 s verify window is exit
-  3 with the dead-man revert still armed. The read-back has a ninth check, e9
-  (the client's cgroup equals the unit's), judged only on a run that converts;
-  it is not a report key. The node's `systemctl show` and `list-jobs` reads are
-  pinned to `LC_ALL=C`; supported: systemd >= 247 (`--timestamp=us+utc`) with
-  C-locale timestamps, anything else is refused in the plan pass. `reload_status`
-  is the unit's record of the LAST reload and is not attributable to the reload
-  this run sent when others ran alongside. Proven live on PVE 9.3.1 (single
-  standalone node): the client lands in networking.service's cgroup and
-  `reload_status` was 0. Not proven: that it survives logind ending the SSH
-  session, that the run survives the session dropping, or the revert's retry
-  while a reload is still running (see Fixed).
-
-- **A missing, failing or WRONG roster passphrase on a command that writes now
-  exits 4, not 1.** The roster passphrase is settled before anything is written,
-  so it is a refusal ("refused before anything was written"), as it already was
-  for `bootstrap`, `exec`, `roster import-token`, `roster pin-tls` and
-  `roster rekey`. It now holds for every other command that writes and resolves
-  the passphrase: `vm create|set|destroy`, `vm snapshot create|delete|rollback`,
-  `network bridge create|destroy`, `network set`, `network dhcp ensure`,
-  `storage set-content|alloc|create|free-orphans`, `user ensure`, `group ensure`,
-  `acl grant`, `acl enable-vm-destroy`, `api post|put|delete`, and the ten
-  `harness` write commands (`build`, `golden`, `probe`, `reset`,
-  `vm destroy|shutdown|stop`, `vm snapshot create|delete|rollback`): 31 commands. A
-  script that checks for exit 1 on a missing or wrong passphrase on one of them now
-  sees 4. "Missing or failing" is no passphrase source and no terminal, a helper
-  that exits nonzero, times out, prints nothing or prints more than one line; "wrong"
-  is a roster that exists and a passphrase that does not open it (from the variable,
-  the helper or the prompt). Read commands are unchanged (exit 1), and so are a
-  corrupt or unreadable roster, a truncated secret and a target that is not in the
-  roster (exit 1 on those 31). This is under Changed and not Breaking: no exit status
-  is added to any command's set (all 31 already could exit 4) and `pveforge schema
-  diff` reports no change. Two limits: age cannot tell a corrupted wrapped-key
-  line of a secret from a wrong passphrase, so a roster damaged exactly there reports
-  a wrong passphrase (still before any write); and a roster edited by hand so that a
-  target's SSH key is sealed under another passphrase than its token is found at the
-  first SSH use and still exits 1.
+- **A harness site file must now set `NODE_ZFS_GIB`** (`0` for no data disk).
+  `harness golden` and `harness reset` require the data disk and the ZFS checks
+  unless `--no-zfs` is given.
 
 ### Fixed
-
-- **The `network dhcp ensure` dead-man revert no longer gives up when the
-  apply's own reload is still running.** Measured live (PVE 9.3.1): ifupdown2
-  refused `revert.sh`'s `ifreload -a` ("Another instance of this program is
-  already running"), the one-shot timer was spent, and the held reload then
-  applied DHCP over the restored static file. `revert.sh` now retries a failing
-  `ifreload -a` every 5s, 720 attempts (about an hour), with the node lock held
-  and the state `reverting`; so `--revert-after` is when the revert starts, not
-  when the node is back. A revert cut off part-way (the verb's own abort runs it
-  over SSH under a 30s bound) is resumed by the timer, which the verb now stops
-  only after a revert that succeeded. Tested with the real script under `sh`
-  against a stub `ifreload`; the retry has not been run live.
 
 - **`vm snapshot create` on a stopped guest now exits 0.** It used to take the
   snapshot and then exit 1 ("no vm state captured (vmstate=0)"), because it
@@ -207,13 +205,17 @@ commit. Everything below is relative to that source distribution (up to commit
   PVE still refuses a guest configured with amd-sev, intel-tdx or virtiofs when
   a snapshot asks for RAM state, stopped or not.
 
+- **Built with Go 1.27.5** (`go.mod`), for the standard-library advisories
+  GO-2026-7038, -7049, -7051 and -7052 that reached pveforge code.
+
 ### Contract
 
-- Additive: `network dhcp ensure` reports two more optional keys,
-  `reload_status` (number, the exit status of the completed reload) and
-  `client_unit` (string, the client's cgroup path). Its `strategy` value changed
-  (see Changed); no key was removed or retyped.
-- Additive: a new verb `network dhcp ensure` (mutating; exits 3 and 4), a new
-  group `network dhcp`, and the output keys of its report. No existing verb
-  gains an exit status, so nothing is breaking. The `network` group's
-  description now says it also changes interfaces (it already did).
+`pveforge schema diff` from v0.1.0 reports `additive` (5 additive, 2
+informational, no breaking finding); the exit-status change under Breaking is
+beyond what it compares.
+
+- Added verbs: `network dhcp` and `network dhcp ensure` (exits 3 and 4), with the
+  output keys of its report.
+- Added flags: `harness golden --no-zfs`, `harness reset --no-zfs`.
+- Added environment variable: `PVEFORGE_ROSTER_PASSPHRASE_COMMAND`.
+- Wording only: the descriptions of `network` and `vm snapshot create`.

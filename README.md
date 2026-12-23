@@ -801,23 +801,25 @@ test harness. In the bullets that have them, what is marked **Proven live** has
 been observed, on the configuration it names, and only what follows **Not
 proven** is still owed:
 
-- `network dhcp ensure`. **Proven live** on PVE 9.3.1 (ifupdown2
-  3.3.0-1+pmx12), on a single standalone node: from a static start the reload
-  through `systemctl --no-block reload networking` completed with status 0 and
-  left the DHCP client in networking.service's own cgroup; a normal run exited
-  0; a second run changed nothing; and, with the CLI killed mid-apply, the
-  dead-man revert restored both files, removed the hook and stopped the client,
-  and a later run converted again. No other interface changed, a weak witness:
-  the node's one other bridge had no ports, and events were captured for the
-  first conversion and the no-op run only. **Not proven:** that the client
-  survives logind ending the SSH session (the control process survived
-  `loginctl terminate-session` too, so that test showed nothing) or
-  `KillUserProcesses=yes`; that the run survives the session dropping (it never
-  dropped); the revert's retry while a reload is still running (a later run
-  showed the earlier one-attempt revert failing there, and the held reload then
-  applying DHCP over the restored file; the retry has not been run live); a
-  changed lease, a lease renewal, a cluster member, a reboot during a revert;
-  and the timer's 1s accuracy, set after that run and not re-run live.
+- `network dhcp ensure`. **Proven live** with
+  [`hack/liveproof`](hack/liveproof/README.md) on PVE 9.3.1 (ifupdown2
+  3.3.0-1+pmx12), on a single standalone node, every check passing in two runs
+  from the same start state: the DHCP client lands in networking.service's own
+  cgroup; termination of a separate root SSH control session: its process died
+  while the DHCP client kept the same PID and start time (this did not terminate
+  the ensuring session); the run exits 0 although its connection was destroyed
+  while the reload was pending; no other interface was deleted or went down; a
+  second run changed nothing; and the dead-man revert restored the node after
+  the CLI was killed mid-apply, while the reload was still queued, and while the
+  reload held ifupdown2 (`revert.sh` was refused, retried, and left the node
+  static with no DHCP client), each timer firing within 5s of its deadline. Each
+  observed L7d outage also left one observer root SSH session orphaned on the
+  node; the liveproof script does not end that session. **Not proven:** a
+  changed lease address, a lease renewal, a cluster member, a reboot during a
+  revert, `KillUserProcesses=yes`, a DHCP server that does not answer (how long
+  `dhclient` blocks), a hung `ifreload`, and real hardware attached to another
+  bridge (the witness bridge was virtual). Resuming a revert cut off part-way
+  and giving up after 720 attempts are tested offline only.
 - A failed first bootstrap's removal of its own key from root's
   `authorized_keys`: that pmxcfs allows creating `authorized_keys.tmp.*`
   beside `/etc/pve/priv/authorized_keys` and renaming it onto it; that the

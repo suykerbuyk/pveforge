@@ -205,8 +205,8 @@ func setStateShell(p DHCPPaths) string {
 // The retry is there because ifupdown2 refuses a second instance ("Another
 // instance of this program is already running", exit 1): a revert that fired
 // while the apply's own reload held it failed once and the held reload then
-// applied DHCP over the restored file (measured live, PVE 9.3.1). The retry
-// itself has NOT been run live. The lock stays held across the retries, so no
+// applied DHCP over the restored file (measured live, PVE 9.3.1). With the
+// retry the same case leaves the node static (live, hack/liveproof L7d). The lock stays held across the retries, so no
 // commit and no new run can start in between; nothing is killed or stopped.
 func RenderRevert(p DHCPPaths, run, iface string) string {
 	return renderRevert(p, run, iface, revertReloadTries, revertReloadWaitSecs)
@@ -300,8 +300,8 @@ sha256sum %s/interfaces %s/hosts
 // RenderArm arms the dead-man timer: it runs the run's revert.sh once,
 // revertAfterSecs from now, as the transient unit RevertUnit(run). AccuracySec=1s
 // because systemd's default (1min) lets a timer fire up to a minute after the
-// reported revert_deadline (measured live: 23s late). That property itself was
-// NOT re-run live.
+// reported revert_deadline (measured live: 23s late). With it the timer fired
+// 245.0-245.7s after arming a 245s revert (live, hack/liveproof T1).
 func RenderArm(p DHCPPaths, run string, revertAfterSecs int) string {
 	return fmt.Sprintf("%s\nsystemd-run --on-active=%ds --timer-property=AccuracySec=1s --unit=%s %s\n", TagArm, revertAfterSecs, RevertUnit(run), q(p.RevertScript(run)))
 }

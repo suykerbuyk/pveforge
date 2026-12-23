@@ -200,14 +200,21 @@ time is refused, and revert.sh --force by hand waits for the lock.
 The report's revert_armed=true means the dead-man revert WAS ARMED during the
 run, not that it is still armed: a run that exits 0 has stopped the timer.
 
-Proven live on PVE 9.3.1, on a single standalone node: the client lands in
-networking.service's cgroup, a second run changes nothing, and the dead-man
-revert restores a run whose CLI was killed mid-apply. NOT proven live: survival
-of the client when logind ends the SSH session, or of the run when the session
-drops; the revert's retry while a reload is still running (the earlier
-one-attempt revert was measured to fail there; the retry has not been run live);
-a changed lease, renewal, a cluster member, a reboot during a revert; and the
-timer's 1s accuracy, which was set after that run and not re-run live.
+Proven live on PVE 9.3.1, on a single standalone node, by hack/liveproof (every
+check passed in two runs): the client lands in networking.service's cgroup;
+termination of a separate root SSH control session: its process died while the
+DHCP client kept the same PID and start time (this did not terminate the
+ensuring session); a run whose connection is destroyed while the reload is
+pending still exits 0; no other interface goes down; a second run changes
+nothing; and the dead-man revert restores the node after the CLI is killed,
+while the reload is still queued, and while the reload holds ifupdown2 (it
+retries until released), firing within 5s of its deadline. Each observed L7d
+outage also left one observer root SSH session orphaned on the node; the
+liveproof script does not end that session.
+NOT proven: a changed lease address, lease renewal, a cluster member, a reboot
+during a revert, KillUserProcesses=yes, a DHCP server that does not answer, a
+hung ifreload, and real hardware attached to another bridge. Resuming a revert
+cut off part-way and giving up after 720 attempts are tested offline only.
 
 Not proven by this verb: that the lease address survives a change, what a
 cluster does when it does not, DNS registration (the dns key reports the
