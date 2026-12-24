@@ -172,7 +172,7 @@ var verbExits = map[string]verbExit{
 
 var (
 	apiExit = verbExit{Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the non-GET request", State: stateUnobservedDispatch,
-		Refusals: []string{passphraseRefusal, "the /access write refusal", "an unmatched path without --unsafe-no-lock"},
+		Refusals: []string{passphraseRefusal, "the /access write refusal", "an unmatched path without --unsafe-no-lock", "api delete of a QEMU VM path"},
 		Waits:    []string{"a task wait after a returned UPID"},
 		Residual: "a response with no UPID is an ordinary success (exit 0); an undecodable body and a lost response are exit 1, not proof that nothing changed; --no-wait with a UPID exits 0 (unobserved_dispatch)"}
 	snapshotExit = verbExit{Exits: []int{3, 4}, WriteKind: "rest+task", Gate: "the snapshot POST or DELETE",

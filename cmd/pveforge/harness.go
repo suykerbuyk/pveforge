@@ -46,10 +46,10 @@ func addHarnessIdentityFlags(cmd *cobra.Command) {
 	cmd.Flags().String("tag", outer.DefaultTag, "harness tag a VM must carry")
 }
 
-// addCreatedFileFlag registers --created-file, the Go harness's own per-run
-// created-VM ledger (lib.sh's HARNESS_CREATED_FILE, but independent of the
-// shell's — see internal/harness/outer.Ledger). Falls back to the
-// HARNESS_CREATED_FILE environment variable.
+// addCreatedFileFlag registers --created-file, a run's created-VM ledger (the
+// format of lib.sh's HARNESS_CREATED_FILE, whose file lib.sh itself passes to
+// `harness vm destroy` — see internal/harness/outer.Ledger). Falls back to
+// the HARNESS_CREATED_FILE environment variable.
 func addCreatedFileFlag(cmd *cobra.Command) {
 	cmd.Flags().String("created-file", "", "path to this run's created-VM ledger (default $HARNESS_CREATED_FILE)")
 }

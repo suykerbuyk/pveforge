@@ -810,6 +810,43 @@ func insertDHCPUnitRows(t *testing.T, d map[string]any) {
 	holder["keys"] = keys
 }
 
+// insertHarnessDestroyUPIDRow inserts the one row api-delete-refuse adds: the
+// `upid` output of `harness vm destroy`, at its sorted place (before vmid). It
+// fails as insertDHCPUnitRows does.
+func insertHarnessDestroyUPIDRow(t *testing.T, d map[string]any) {
+	t.Helper()
+	var holder map[string]any
+	var walk func(n map[string]any, path string)
+	walk = func(n map[string]any, path string) {
+		name, _ := n["name"].(string)
+		if strings.TrimSpace(path) == "pveforge harness vm" && name == "destroy" {
+			holder = n["output"].(map[string]any)
+		}
+		subs, _ := n["subcommands"].([]any)
+		for _, c := range subs {
+			if cm, ok := c.(map[string]any); ok {
+				walk(cm, path+" "+name)
+			}
+		}
+	}
+	walk(d, "")
+	if holder == nil {
+		t.Fatal("insertHarnessDestroyUPIDRow: `harness vm destroy` is not in the golden")
+	}
+	keys, _ := holder["keys"].([]any)
+	for i, k := range keys {
+		switch k.(map[string]any)["name"] {
+		case "upid":
+			t.Fatal("insertHarnessDestroyUPIDRow: upid is already in the golden")
+		case "vmid":
+			row := map[string]any{"name": "upid", "kind": "string"}
+			holder["keys"] = append(keys[:i:i], append([]any{row}, keys[i:]...)...)
+			return
+		}
+	}
+	t.Fatal("insertHarnessDestroyUPIDRow: no vmid row to insert upid before")
+}
+
 // Every stable section of `pveforge schema` (name, use, the whole subcommands
 // tree with each verb's mutation tier, flags, args, exits, globalFlags,
 // schemaVersion, exitStatuses, env, roster) equals what 4f89c80 printed, and
@@ -824,12 +861,14 @@ func TestExit4_TheSchemaIsUnchangedFrom4f89c80(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, want := schemaStable(t, []byte(out)), schemaStable(t, goldenRaw)
-	// The ONE amendment since 4f89c80: the dhcp-ensure-client-in-session-scope
-	// unit adds exactly two optional output keys to `network dhcp ensure`.
-	// The golden file itself is untouched; the amendment is applied to its
-	// decoded form, names those two rows and that verb, and nothing else, so
-	// every other row, flag, exit and tier is still compared equal.
+	// The TWO amendments since 4f89c80: the dhcp-ensure-client-in-session-scope
+	// unit adds exactly two optional output keys to `network dhcp ensure`, and
+	// api-delete-refuse adds one key, upid, to `harness vm destroy`. The golden
+	// file itself is untouched; the amendments are applied to its decoded form,
+	// name those three rows and two verbs, and nothing else, so every other
+	// row, flag, exit and tier is still compared equal.
 	insertDHCPUnitRows(t, want)
+	insertHarnessDestroyUPIDRow(t, want)
 	if len(got["subcommands"].([]any)) < 10 || got["exitStatuses"] == nil {
 		t.Fatal("the schema looks empty: the comparison would be vacuous")
 	}
@@ -846,7 +885,7 @@ func TestExit4_TheSchemaIsUnchangedFrom4f89c80(t *testing.T) {
 		t.Fatal(err)
 	}
 	old["contract"].(map[string]any)["pveforge"] = cur["contract"].(map[string]any)["pveforge"]
-	// the RAW golden against this build is additive by exactly those two keys
+	// the RAW golden against this build is additive by exactly those three keys
 	// and nothing else (the unamended comparison, so the amendment cannot hide
 	// a third change)
 	rawB, _ := json.Marshal(old)
@@ -859,12 +898,14 @@ func TestExit4_TheSchemaIsUnchangedFrom4f89c80(t *testing.T) {
 		t.Fatal(err)
 	}
 	rcode, rout, rerr := runRootArgs("schema", "diff", rop, rnp)
-	if rcode != 0 || !strings.Contains(rout, "verdict=additive") || !strings.Contains(rout, "additive=2") ||
+	if rcode != 0 || !strings.Contains(rout, "verdict=additive") || !strings.Contains(rout, "additive=3") ||
 		!strings.Contains(rout, "breaking=0") || !strings.Contains(rout, "incomparable=0") || !strings.Contains(rout, "informational=0") ||
-		!strings.Contains(rout, "network dhcp ensure .client_unit") || !strings.Contains(rout, "network dhcp ensure .reload_status") {
-		t.Errorf("raw golden vs this build: exit %d, out %q, err %q; want verdict=additive, exactly the two keys client_unit and reload_status", rcode, rout, rerr)
+		!strings.Contains(rout, "network dhcp ensure .client_unit") || !strings.Contains(rout, "network dhcp ensure .reload_status") ||
+		!strings.Contains(rout, "harness vm destroy .upid") {
+		t.Errorf("raw golden vs this build: exit %d, out %q, err %q; want verdict=additive, exactly the three keys client_unit, reload_status and upid", rcode, rout, rerr)
 	}
 	insertDHCPUnitRows(t, old)
+	insertHarnessDestroyUPIDRow(t, old)
 	oldB, _ := json.Marshal(old)
 	dir := t.TempDir()
 	op, np := filepath.Join(dir, "old.json"), filepath.Join(dir, "new.json")

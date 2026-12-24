@@ -49,6 +49,9 @@ type hfake struct {
 	taskType, taskID, taskNode, taskStatus, taskExit string
 
 	snapshots string // GET /snapshot data array; default [s1]
+
+	destroyQuery []string // the raw query of each DELETE of the VM itself
+	poolDownGone bool     // the pool read answers 503 once the VM is destroyed
 }
 
 func mkUPID(typ string, id int) string {
@@ -76,6 +79,11 @@ func (f *hfake) handler(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case r.Method == http.MethodGet && strings.Contains(p, "/pools"):
+		if f.destroyed && f.poolDownGone {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			data(`null`)
+			return
+		}
 		if f.poolEmpty || f.destroyed {
 			data(`[{"poolid":"pveforge-harness","members":[]}]`)
 			return
@@ -108,6 +116,7 @@ func (f *hfake) handler(w http.ResponseWriter, r *http.Request) {
 		data(fmt.Sprintf("%q", mkUPID("qmdelsnapshot", 690)))
 	case r.Method == http.MethodDelete && strings.HasSuffix(p, "/qemu/690"):
 		f.destroyed = true
+		f.destroyQuery = append(f.destroyQuery, r.URL.RawQuery)
 		data(fmt.Sprintf("%q", f.or(f.destroyUPID, mkUPID("qmdestroy", 690))))
 	default:
 		w.WriteHeader(http.StatusNotFound)
@@ -176,6 +185,81 @@ func TestHarness_Destroy_HappyPath_ProvesGone(t *testing.T) {
 	}
 	if got["proof"] != "gone" || got["result"] != "destroyed" {
 		t.Errorf("stdout = %q, want proof=gone result=destroyed", stdout)
+	}
+}
+
+// The destroy's own parameters, on the wire: exactly purge and
+// destroy-unreferenced-disks, so PVE's worker frees every disk the VM owns.
+// The shell harness destroys through this verb and sends neither itself.
+func TestHarness_Destroy_SendsExactlyPurgeAndUnreferencedDisks(t *testing.T) {
+	f := &hfake{}
+	rosterPath := newHarnessTest(t, f)
+	code, _, stderr := runRootArgs("harness", "vm", "destroy", "--roster", rosterPath, "--created-file", harnessLedgerFile(t, 690), "--yes", "h", "690")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if len(f.destroyQuery) != 1 || f.destroyQuery[0] != "destroy-unreferenced-disks=1&purge=1" {
+		t.Errorf("destroy queries %q, want exactly one \"destroy-unreferenced-disks=1&purge=1\"", f.destroyQuery)
+	}
+}
+
+// The report carries the destroy task's UPID on success, and also when the
+// task ended but a leg of the gone-proof failed: the caller (lib.sh) judges
+// the proof itself and needs the task.
+func TestHarness_Destroy_ReportsTheUPIDWheneverTheTaskEnded(t *testing.T) {
+	upid := mkUPID("qmdestroy", 690)
+	for name, tc := range map[string]struct {
+		f             *hfake
+		code          int
+		result, proof string
+	}{
+		"proven":      {&hfake{}, 0, "destroyed", "gone"},
+		"warnings":    {&hfake{taskExit: "WARNINGS: 1"}, 1, "destroy-task-ended", "not-proven"},
+		"nextid":      {&hfake{nextid: "691"}, 1, "destroy-task-ended", "not-proven"},
+		"pool unread": {&hfake{poolDownGone: true}, 1, "destroy-task-ended", "not-proven"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rosterPath := newHarnessTest(t, tc.f)
+			code, stdout, stderr := runRootArgs("harness", "vm", "destroy", "--roster", rosterPath, "--created-file", harnessLedgerFile(t, 690), "--yes", "-o", "json", "h", "690")
+			if code != tc.code {
+				t.Fatalf("exit %d, want %d (stderr %q)", code, tc.code, stderr)
+			}
+			var got map[string]any
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatalf("stdout not JSON: %q (%v)", stdout, err)
+			}
+			if got["upid"] != upid || got["result"] != tc.result || got["proof"] != tc.proof || got["vmid"] != float64(690) || got["target"] != "h" {
+				t.Errorf("report %q, want upid %q result %q proof %q", stdout, upid, tc.result, tc.proof)
+			}
+			if tc.code != 0 && !strings.Contains(stderr, "not proven gone") {
+				t.Errorf("stderr %q, want 'not proven gone'", stderr)
+			}
+		})
+	}
+}
+
+// A task that failed, or was not seen to end, prints nothing: a caller must
+// not take it for a finished destroy.
+func TestHarness_Destroy_NoReportUnlessTheTaskEnded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		taskExit, down string
+		code           int
+	}{
+		"task failed":     {taskExit: "ERROR: boom", code: 1},
+		"wait unobserved": {down: "qmdestroy", code: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			withFastTaskPolls(t)
+			f := &hfake{taskExit: tc.taskExit}
+			if tc.down != "" {
+				f.breakTask(tc.down)
+			}
+			rosterPath := newHarnessTest(t, f)
+			code, stdout, stderr := runRootArgs("harness", "vm", "destroy", "--roster", rosterPath, "--created-file", harnessLedgerFile(t, 690), "--yes", "-o", "json", "h", "690")
+			if code != tc.code || stdout != "" || len(f.destroyQuery) != 1 {
+				t.Errorf("exit %d stdout %q deletes %d, want exit %d, no stdout, one DELETE (stderr %q)", code, stdout, len(f.destroyQuery), tc.code, stderr)
+			}
+		})
 	}
 }
 

@@ -58,6 +58,12 @@ passwords) is refused before anything is sent, however it is spelled: the
 roster's token never writes principals or ACLs. Use user ensure, group
 ensure and acl grant, which write them as root over SSH, or pveum.
 
+.PP
+api delete (not post or put) also refuses a QEMU VM's own path,
+/nodes/<node>/qemu/<vmid>, however it is spelled, with exit status 4 before
+anything is sent: use vm destroy. Paths below it, such as a snapshot, are not
+affected.
+
 
 .SH OPTIONS
 \fB--data\fP=[]

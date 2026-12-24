@@ -18,7 +18,9 @@ func ValidSnapshotName(name string) bool { return snapnameRE.MatchString(name) }
 
 // fieldAllowed is the per-verb field allow-list, a port of
 // _harness_field_allowed (lib.sh:306-311). It is fail-closed: only the exact
-// (set, key) pairs the shell permits return true. The create/config sets use
+// (set, key) pairs below return true. They are the pairs the shell permits,
+// plus the two destroy pairs, which are Go's alone: lib.sh destroys through
+// `harness vm destroy` and sends neither itself. The create/config sets use
 // the separate three-tier screen below (ScreenCreate / ScreenConfig), the port
 // of _harness_screen_fields (lib.sh:375-411) that U-BUILD owns.
 func fieldAllowed(set, key string) bool {
@@ -39,8 +41,8 @@ func fieldAllowed(set, key string) bool {
 }
 
 // AllowedField is the exported gate over fieldAllowed, so the cobra leaves
-// screen every parameter they send against lib.sh's allow-list before
-// issuing it.
+// screen every parameter they send against this allow-list before issuing
+// it.
 func AllowedField(set, key string) bool { return fieldAllowed(set, key) }
 
 // ---- create / config field screen (U-BUILD), a faithful mirror of

@@ -4,7 +4,8 @@
 # appends each call's argv to $FAKE_PVEFORGE_DIR/argv.log, one line per call,
 # and answers from files the test wrote: resp/<key> is a call's stdout and
 # rc/<key> its exit status (default 0), where <key> is
-# "<verb> <path>[ <field=value>...]" (or "vm create <vmid>") with every byte
+# "<verb> <path>[ <field=value>...]" (or "vm create <vmid>", or "harness vm
+# destroy <vmid>") with every byte
 # outside [A-Za-z0-9._-] turned into "_".
 # A read with no resp file, or any call it does not know, exits 99.
 #
@@ -16,7 +17,10 @@
 # to send it to the whole process group, as a terminal's Ctrl-C does.
 # block/<key>[.<n>] makes the call touch $F/blocked and then wait for a line
 # on the fifo $F/block.fifo before answering, so a test can act mid-run.
-# After a VM destroy (`api delete /nodes/<node>/qemu/<vmid>`) that exits 0,
+# `harness vm destroy` answers a proven destroy's report unless resp/ says
+# otherwise, and exits 97 unless its --created-file lists the VMID. `api delete`
+# of a VM's own path exits 98, as pveforge refuses it.
+# After a VM destroy (`harness vm destroy`) that exits 0,
 # the VM leaves the pool, as on PVE: every /pools answer drops it from
 # members, unless keep-in-pool/<vmid> exists. With destroy-lands/<vmid>, a
 # destroy of it takes effect even when the call exits non-zero: a pveforge
@@ -90,7 +94,7 @@ answer() { # key default-stdout
 		echo "fake pveforge: no answer for '$1'" >&2
 		exit 99
 	fi
-	if [[ $1 =~ ^delete\ /nodes/[^/\ ]+/qemu/([0-9]+)(\ |$) ]] && { [ "$rc" = 0 ] || [ -e "$F/destroy-lands/${BASH_REMATCH[1]}" ]; }; then
+	if [[ $1 =~ ^harness\ vm\ destroy\ ([0-9]+)$ ]] && { [ "$rc" = 0 ] || [ -e "$F/destroy-lands/${BASH_REMATCH[1]}" ]; }; then
 		mkdir -p "$F/destroyed.d"
 		: >"$F/destroyed.d/${BASH_REMATCH[1]}"
 		: >"$F/destroyed"
@@ -100,8 +104,26 @@ answer() { # key default-stdout
 if [ "${1:-}" = vm ] && [ "${2:-}" = create ]; then
 	answer "vm create ${4:-}" "${3:-}: vm ${4:-} created"
 fi
+if [ "${1:-}" = harness ] && [ "${2:-}" = vm ] && [ "${3:-}" = destroy ]; then
+	vmid=${5:-} created=""
+	for ((i = 6; i < $#; i++)); do
+		if [ "${!i}" = --created-file ]; then
+			j=$((i + 1))
+			created=${!j}
+		fi
+	done
+	if ! grep -qxF -- "$vmid" "$created" 2>/dev/null; then
+		echo "fake pveforge: --created-file does not list VM $vmid" >&2
+		exit 97
+	fi
+	answer "harness vm destroy $vmid" "{\"proof\":\"gone\",\"result\":\"destroyed\",\"target\":\"${4:-}\",\"upid\":\"UPID:fake\",\"vmid\":$vmid}"
+fi
 if [ "${1:-}" = api ]; then
 	verb=${2:-} path=${3:-} k="${2:-} ${3:-}"
+	if [ "$verb" = delete ] && [[ $path =~ ^/nodes/[^/]+/qemu/[^/]+$ ]]; then
+		echo "fake pveforge: api delete of a VM is refused" >&2
+		exit 98
+	fi
 	shift 3
 	while [ "$#" -gt 0 ]; do
 		if [ "$1" = --data ]; then

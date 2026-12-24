@@ -164,6 +164,7 @@ var outputTable = map[string]outputSchema{
 		{Name: "proof", Kind: "string"},
 		{Name: "result", Kind: "string"},
 		{Name: "target", Kind: "string"},
+		{Name: "upid", Kind: "string"},
 		{Name: "vmid", Kind: "number"},
 	}},
 	"harness vm gone": {Kind: "object", Keys: []outputKey{

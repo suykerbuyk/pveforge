@@ -564,6 +564,21 @@ locked; `--unsafe-no-lock` does not change that. On any other path:
 - `api post`, `put` and `delete` are refused, unless `--unsafe-no-lock` is
   given. With it, they proceed with no lock and print a warning saying so.
 
+`api delete` refuses a QEMU VM's own path, `/nodes/<node>/qemu/<vmid>`, with
+exit 4, before anything is sent, however the path is spelled;
+`--unsafe-no-lock` and `--no-wait` do not bypass it. (A usage error, such as a
+bad `--data`, `--wait-timeout` or `-o`, is still exit 1, and sends nothing
+either.) Use [`vm destroy`](#vm-destroy), which checks for a task in flight,
+asks for `--yes` and proves the VM gone. It differs from the DELETE it replaces:
+it needs `Sys.Audit` on the node, acts only on the target's own node, and sends
+neither `destroy-unreferenced-disks` nor `skiplock`. Paths below the VM, such as
+a snapshot, are not affected, and `api get`, `post` and `put` on the VM's path
+are unchanged.
+
+`harness vm destroy` prints the destroy task's `upid`. When that task ended but
+the VM is not proven gone, it prints the report with `proof` `not-proven` and
+exits 1.
+
 ## `vm destroy`
 
 ```

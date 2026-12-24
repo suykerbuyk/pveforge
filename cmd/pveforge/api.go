@@ -104,6 +104,13 @@ func newAPIVerbCmd(method, use string) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		// Before the roster, the passphrase, the client, the lock and the
+		// request, and with no flag past it.
+		if method == http.MethodDelete {
+			if err := refuseQEMUVMDelete(rawPath); err != nil {
+				return dispatch.Refuse(cmd.Context(), err)
+			}
+		}
 
 		rosterPath, err := resolveRosterPathFromFlagOrEnv(cmd)
 		if err != nil {
@@ -279,7 +286,12 @@ payload) is not recognized and is not waited on.
 A path at or below /access (users, groups, tokens, ACLs, roles, realms,
 passwords) is refused before anything is sent, however it is spelled: the
 roster's token never writes principals or ACLs. Use user ensure, group
-ensure and acl grant, which write them as root over SSH, or pveum.`, pve.TaskWaitCeiling)
+ensure and acl grant, which write them as root over SSH, or pveum.
+
+api delete (not post or put) also refuses a QEMU VM's own path,
+/nodes/<node>/qemu/<vmid>, however it is spelled, with exit status 4 before
+anything is sent: use vm destroy. Paths below it, such as a snapshot, are not
+affected.`, pve.TaskWaitCeiling)
 
 // validateAPIWaitFlags rejects wait-flag combinations that have no honest
 // meaning, before anything is dispatched. timeoutSet is whether

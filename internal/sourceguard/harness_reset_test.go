@@ -288,7 +288,7 @@ func grExpect(t *testing.T, r grResult, code int, writes []string, accepts []str
 		t.Errorf("output does not contain %q:\n%s", errText, r.stderr)
 	}
 	for _, w := range r.writes() {
-		if regexp.MustCompile(`^api delete /nodes/qa-pve-07/qemu/\d+ `).MatchString(w) {
+		if vmDestroyCall.MatchString(w) {
 			t.Errorf("a VM was destroyed: %s", w)
 		}
 	}
@@ -768,7 +768,7 @@ func TestGoldenReset_NeverDestroy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Contains(b, []byte("harness_vm_destroy")) || bytes.Contains(b, []byte("api delete")) {
+		if namesADestroy(b) {
 			t.Errorf("%s names a destroy", f)
 		}
 	}

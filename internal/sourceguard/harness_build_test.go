@@ -48,7 +48,7 @@ func bConf(v string) string   { return "get /nodes/qa-pve-07/qemu/" + v + "/conf
 func bStatus(v string) string { return "get /nodes/qa-pve-07/qemu/" + v + "/status/current" }
 func bNextID(v string) string { return "get /cluster/nextid vmid=" + v }
 func bDestroyKey(v string) string {
-	return "delete /nodes/qa-pve-07/qemu/" + v + " purge=1 destroy-unreferenced-disks=1"
+	return "harness vm destroy " + v
 }
 func bUPID(v string) string {
 	return "UPID:qa-pve-07:000107D" + v[2:] + ":0FA3B38F:6AB7381B:qmdestroy:" + v + ":pveforge-harness@pve!build:"
@@ -317,7 +317,7 @@ func buildWorld(t *testing.T, h buildHome) probeSpec {
 		s.resp[bConf(v)] = `{"name":"x","tags":"pveforge-harness"}`
 		s.resp[bStatus(v)] = `{"status":"running"}`
 		s.resp[bNextID(v)] = `"` + v + `"`
-		s.resp[bDestroyKey(v)] = `"` + bUPID(v) + `"`
+		s.resp[bDestroyKey(v)] = destroyReport(bUPID(v))
 		s.resp[bTask(v)] = taskStatus(bUPID(v), "qa-pve-07", "qmdestroy", v, "stopped", "OK")
 	}
 	return s
@@ -362,7 +362,7 @@ var (
 		return bCall("put", v+"/config", "--data ide2=none,media=cdrom --data boot=order=scsi0")
 	}
 	bDestroy = func(v string) string {
-		return bCall("delete", v, "--data purge=1 --data destroy-unreferenced-disks=1")
+		return "harness vm destroy qa-pve-07-harness " + v + " " + destroyFlags
 	}
 	bCreated = []string{bCreate["690"], bTag("690"), bCreate["691"], bTag("691"), bCreate["692"], bTag("692"),
 		bStartC("690"), bStartC("691"), bStartC("692")}
@@ -625,7 +625,7 @@ func TestBuild_CreateFailsMidway(t *testing.T) {
 // B8: cleanup cannot destroy a VM: the report names it and the status stands.
 func TestBuild_CleanupFailsReportsLeftover(t *testing.T) {
 	s := buildWorld(t, buildHome{tcp: map[string]string{"192.0.2.90_22": "never"}})
-	s.rc["delete /nodes/qa-pve-07/qemu/690 purge=1 destroy-unreferenced-disks=1"] = map[int]int{0: 7}
+	s.rc[bDestroyKey("690")] = map[int]int{0: 7}
 	s.rc[bNextID("690")] = map[int]int{2: 1} // in use, after the preflight's read
 	r := runProbe(t, s)
 	if r.code != 4 {
@@ -1377,7 +1377,7 @@ func TestBuild_CleanupNeedsPositiveProof(t *testing.T) {
 		"691's task WARNINGS": {edit: func(s *probeSpec) {
 			s.resp[bTask("691")] = taskStatus(bUPID("691"), "qa-pve-07", "qmdestroy", "691", "stopped", "WARNINGS: 1")
 		}, left: []string{"691"}},
-		"691's destroy printed no UPID": {edit: func(s *probeSpec) { s.resp[bDestroyKey("691")] = `null` }, left: []string{"691"}},
+		"691's destroy printed no UPID": {edit: func(s *probeSpec) { s.resp[bDestroyKey("691")] = destroyReport("none") }, left: []string{"691"}},
 		// 691's pveforge call fails with nothing on stdout (a wait that
 		// failed), though PVE's task went on: nextid and the pool both say
 		// gone, and only the task could show whether its disks were freed.

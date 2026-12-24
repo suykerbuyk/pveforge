@@ -540,7 +540,7 @@ func runHarnessCase(t *testing.T, c harnessCase) (code int, stderr string, calls
 	if b, err := os.ReadFile(filepath.Join(fakeDir, "argv.log")); err == nil {
 		for _, l := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
 			if l != "" {
-				calls = append(calls, strings.ReplaceAll(l, roster, "R"))
+				calls = append(calls, normalizeCall(l, roster))
 			}
 		}
 	}
@@ -598,7 +598,7 @@ func holdHarnessLock(t *testing.T, lockFile string) {
 }
 
 func isWrite(call string) bool {
-	for _, p := range []string{"api put ", "api post ", "api delete ", "vm create "} {
+	for _, p := range []string{"api put ", "api post ", "api delete ", "vm create ", "harness vm destroy "} {
 		if strings.HasPrefix(call, p) {
 			return true
 		}
@@ -748,7 +748,7 @@ func harnessCases() []harnessCase {
 			"harness_vm_destroy 690\n" +
 			"harness_vm_get 690 status/current >/dev/null\n",
 			resp:    map[string]string{"get /nodes/qa-pve-07/qemu/690/status/current": `{"status":"stopped"}`},
-			wantErr: "harness: delete /nodes/qa-pve-07/qemu/690 purge=1 destroy-unreferenced-disks=1",
+			wantErr: "harness: harness vm destroy 690",
 			wantCalls: []string{
 				`vm create qa-pve-07-harness 690 --roster R --json {"cores":"1","scsi0":"pveforge-harness:1","pool":"pveforge-harness"}`,
 				"api get /pools qa-pve-07-harness --roster R -o json --data poolid=pveforge-harness",
@@ -764,7 +764,7 @@ func harnessCases() []harnessCase {
 				"api delete /nodes/qa-pve-07/qemu/690/snapshot/s1 qa-pve-07-harness --roster R -o json",
 				"api get /pools qa-pve-07-harness --roster R -o json --data poolid=pveforge-harness",
 				"api get /nodes/qa-pve-07/qemu/690/config qa-pve-07-harness --roster R -o json",
-				"api delete /nodes/qa-pve-07/qemu/690 qa-pve-07-harness --roster R -o json --data purge=1 --data destroy-unreferenced-disks=1",
+				destroy,
 				"api get /nodes/qa-pve-07/qemu/690/status/current qa-pve-07-harness --roster R -o json",
 			}},
 	}
@@ -917,7 +917,7 @@ func fieldCases() []harnessCase {
 			cs = append(cs, harnessCase{name: "endpoint field allowed: " + c.call, body: stdInit + c.call + "\n", wantCalls: append(append([]string(nil), guardReads...), c.want)})
 		}
 	}
-	// A destroy takes no fields: lib itself sends purge=1 and
+	// A destroy takes no fields: `harness vm destroy` itself sends purge=1 and
 	// destroy-unreferenced-disks=1, so PVE's worker frees every disk and a
 	// failure shows in its task's exit status.
 	for _, f := range []string{"skiplock=1", "purge=1", "destroy-unreferenced-disks=0"} {
@@ -982,7 +982,7 @@ func ifNotCases() []harnessCase {
 		{name: "harness_vm_put", pre: stdInit, call: "harness_vm_put 690 config cores=2", rc: map[string]int{"put /nodes/qa-pve-07/qemu/690/config cores=2": 1}, code: 1},
 		{name: "harness_vm_post", pre: stdInit, call: "harness_vm_post 690 status/stop", rc: map[string]int{"post /nodes/qa-pve-07/qemu/690/status/stop": 1}, code: 1},
 		{name: "harness_vm_delete", pre: stdInit, call: "harness_vm_delete 690 snapshot/s1", rc: map[string]int{"delete /nodes/qa-pve-07/qemu/690/snapshot/s1": 1}, code: 1},
-		{name: "harness_vm_destroy", pre: stdInit + created, call: "harness_vm_destroy 690", rc: map[string]int{"delete /nodes/qa-pve-07/qemu/690 purge=1 destroy-unreferenced-disks=1": 1}, code: 1},
+		{name: "harness_vm_destroy", pre: stdInit + created, call: "harness_vm_destroy 690", rc: map[string]int{pDestroy: 1}, code: 1},
 		{name: "harness_vm_create", pre: stdInit, call: `harness_vm_create 690 '{"cores":"1"}'`, rc: map[string]int{"vm create 690": 1}, code: 1},
 		{name: "a guard's pool read", pre: stdInit, call: "harness_vm_post 690 status/stop", rc: map[string]int{keyPool: 1}, code: 1},
 		{name: "a guard's config read", pre: stdInit, call: "harness_vm_post 690 status/stop", rc: map[string]int{keyConf: 1}, code: 1},
@@ -1108,6 +1108,7 @@ func outerInvariantCases(t *testing.T) []harnessCase {
 
 func TestHarnessLib_Offline(t *testing.T) {
 	cases := append(harnessCases(), outerInvariantCases(t)...)
+	cases = append(cases, destroyCases(t)...)
 	prov := provenanceCases()
 	cases = append(cases, prov...)
 	// Anti-vacuity: the positive control and the refusals are all here. The

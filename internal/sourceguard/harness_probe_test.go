@@ -35,7 +35,7 @@ const (
 	pSnapS2   = "post /nodes/qa-pve-07/qemu/690/snapshot snapname=s2 vmstate=0"
 	pDelS2    = "delete /nodes/qa-pve-07/qemu/690/snapshot/s2"
 	pDelS1    = "delete /nodes/qa-pve-07/qemu/690/snapshot/s1"
-	pDestroy  = "delete /nodes/qa-pve-07/qemu/690 purge=1 destroy-unreferenced-disks=1"
+	pDestroy  = "harness vm destroy 690"
 	upid690   = "UPID:qa-pve-07:000107D0:0FA3B38F:6AB7381B:qmdestroy:690:pveforge-harness@pve!build:"
 	pTask     = "get /nodes/qa-pve-07/tasks/" + upid690 + "/status"
 	pCreate   = "vm create 690"
@@ -146,7 +146,7 @@ func zfsWorld() probeSpec {
 			pConf:    `{"cores":"1","tags":"pveforge-harness"}`,
 			pSnaps:   `[{"name":"current"}]`,
 			pNextID:  `"690"`,
-			pDestroy: `"` + upid690 + `"`,
+			pDestroy: destroyReport(upid690),
 			pTask:    taskStatus(upid690, "qa-pve-07", "qmdestroy", "690", "stopped", "OK"),
 		},
 		gone: map[string]string{},
@@ -476,7 +476,7 @@ func runProbe(t *testing.T, s probeSpec) probeResult {
 	if b, err := os.ReadFile(filepath.Join(fakeDir, "argv.log")); err == nil {
 		for _, l := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
 			if l != "" {
-				res.calls = append(res.calls, strings.ReplaceAll(l, roster, "R"))
+				res.calls = append(res.calls, normalizeCall(l, roster))
 			}
 		}
 	}
@@ -499,7 +499,7 @@ const (
 	rollback   = "api post /nodes/qa-pve-07/qemu/690/snapshot/s1/rollback qa-pve-07-harness --roster R -o json"
 	delS2      = "api delete /nodes/qa-pve-07/qemu/690/snapshot/s2 qa-pve-07-harness --roster R -o json"
 	delS1      = "api delete /nodes/qa-pve-07/qemu/690/snapshot/s1 qa-pve-07-harness --roster R -o json"
-	destroy    = "api delete /nodes/qa-pve-07/qemu/690 qa-pve-07-harness --roster R -o json --data purge=1 --data destroy-unreferenced-disks=1"
+	destroy    = "harness vm destroy qa-pve-07-harness 690 " + destroyFlags
 )
 
 var fullWrites = []string{createCall, tagCall, snapS1, snapS2, rollback, delS2, rollback, delS1, destroy}
@@ -725,6 +725,10 @@ func stillThere(s probeSpec) {
 // notProven is cleanup's report for a 690 that stillThere keeps.
 const notProven = "LEFTOVER: VM 690 is not proven gone after cleanup: /cluster/nextid did not answer 200 for VMID 690"
 
+// noTask is cleanup's report when the destroy itself failed: a failed
+// pveforge destroy prints no task, so nothing can be judged.
+const noTask = "LEFTOVER: VM 690 is not proven gone after cleanup: the destroy of VM 690 printed no task UPID"
+
 // P6: an unrecognised rollback error aborts; cleanup deletes the snapshots
 // newest first and destroys 690; no rule is written.
 func TestProbe_UnexpectedRollbackErrorCleansUp(t *testing.T) {
@@ -752,12 +756,13 @@ func TestProbe_LockAfterRefusal(t *testing.T) {
 	s.rc[pDelS1] = map[int]int{0: 1}
 	s.rc[pDestroy] = map[int]int{0: 1}
 	s.err[pDestroy] = map[int]string{0: "VM is locked (rollback)"}
+	s.resp[pDestroy] = ""
 	stillThere(s)
 	r := runProbe(t, s)
 	if r.code != 4 {
 		t.Fatalf("exit %d\n%s", r.code, r.stderr)
 	}
-	for _, want := range []string{"carries lock 'rollback' after the refused rollback", "qm unlock 690", notProven,
+	for _, want := range []string{"carries lock 'rollback' after the refused rollback", "qm unlock 690", noTask,
 		"lock:      rollback", "snapshots: s1 s2", "qm destroy 690 --purge"} {
 		if !strings.Contains(r.stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, r.stderr)
@@ -788,6 +793,7 @@ func TestProbe_CleanupFailsReportsLeftover(t *testing.T) {
 	s := cleanupWorld()
 	s.rc[pSnapS2] = map[int]int{0: 5}
 	s.rc[pDestroy] = map[int]int{0: 7}
+	s.resp[pDestroy] = ""
 	stillThere(s)
 	s.resp[pContent] = oneVolume
 	s.seq[pContent] = map[int]string{1: `[]`}
@@ -795,7 +801,7 @@ func TestProbe_CleanupFailsReportsLeftover(t *testing.T) {
 	if r.code != 5 {
 		t.Fatalf("exit %d\n%s", r.code, r.stderr)
 	}
-	for _, want := range []string{notProven, "volumes:   pveforge-harness:vm-690-disk-0", "Removing it needs an operator ask", "pvesm list pveforge-harness --vmid 690"} {
+	for _, want := range []string{noTask, "volumes:   pveforge-harness:vm-690-disk-0", "Removing it needs an operator ask", "pvesm list pveforge-harness --vmid 690"} {
 		if !strings.Contains(r.stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, r.stderr)
 		}
@@ -980,15 +986,15 @@ func TestProbe_VerifyGone(t *testing.T) {
 		"another task's node": {func(s *probeSpec) {
 			s.resp[pTask] = taskStatus(upid690, "qa-pve-01", "qmdestroy", "690", "stopped", "OK")
 		}, taskNotOK},
-		"the destroy printed no UPID": {func(s *probeSpec) { s.resp[pDestroy] = `null` }, "the destroy of VM 690 printed no task UPID"},
+		"the destroy printed no UPID": {func(s *probeSpec) { s.resp[pDestroy] = destroyReport("none") }, "the destroy of VM 690 printed no task UPID"},
 		"a UPID for another VM": {func(s *probeSpec) {
-			s.resp[pDestroy] = `"` + strings.Replace(upid690, ":690:", ":691:", 1) + `"`
+			s.resp[pDestroy] = destroyReport(strings.Replace(upid690, ":690:", ":691:", 1))
 		}, printed(upidFor(":690:", ":691:"))},
 		"a UPID of another type": {func(s *probeSpec) {
-			s.resp[pDestroy] = `"` + strings.Replace(upid690, "qmdestroy", "qmstop", 1) + `"`
+			s.resp[pDestroy] = destroyReport(strings.Replace(upid690, "qmdestroy", "qmstop", 1))
 		}, printed(upidFor("qmdestroy", "qmstop"))},
 		"a UPID on another node": {func(s *probeSpec) {
-			s.resp[pDestroy] = `"` + strings.Replace(upid690, "qa-pve-07", "qa-pve-01", 1) + `"`
+			s.resp[pDestroy] = destroyReport(strings.Replace(upid690, "qa-pve-07", "qa-pve-01", 1))
 		}, printed(upidFor("qa-pve-07", "qa-pve-01"))},
 	} {
 		t.Run(name, func(t *testing.T) {

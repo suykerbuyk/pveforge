@@ -18,6 +18,13 @@ be listed in this run's created-VM ledger (--created-file or
 $HARNESS_CREATED_FILE) — an unconditional gate — and the destroy must be
 confirmed with --yes. Exits non-zero if the gone-proof fails.
 
+.PP
+The report's upid is the destroy task's. When that task ended (OK, or with
+warnings) and the VM is still not proven gone, the report says
+proof=not-proven, carries the upid for 'harness vm gone --destroy-task', and
+the exit status is 1. When the task failed or was not seen to end, nothing is
+printed on stdout.
+
 
 .SH OPTIONS
 \fB--created-file\fP=""

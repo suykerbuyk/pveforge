@@ -9,8 +9,9 @@
 #
 # It is the only way a harness script reaches the outer cluster, and it reaches
 # it only through pveforge, as the pool token held in the harness roster
-# (operator ruling 2026-09-24 (1)): `pveforge api get|put|post|delete` and, for
-# a create, `pveforge vm create` (REST only, per-VM lock, never --unique-tag).
+# (operator ruling 2026-09-24 (1)): `pveforge api get|put|post|delete`, for a
+# create `pveforge vm create` (REST only, per-VM lock, never --unique-tag), and
+# for a VM destroy `pveforge harness vm destroy` (`api delete` refuses a VM).
 # The token never leaves pveforge and no secret is ever held by this shell.
 #
 # THREAT MODEL. lib defends against an ERRANT script: a bug, a typo, a wrong
@@ -494,10 +495,9 @@ _harness_config_field() { # key
 #   start, stop (build, probe, reset): timeout
 #   shutdown (golden):        timeout forceStop
 #   delsnap (probe, reset):   none
-#   destroy (lib itself):     purge destroy-unreferenced-disks
 _harness_field_allowed() { # set key
 	case "$1 $2" in
-	"snapshot snapname" | "snapshot vmstate" | "snapshot description" | "rollback start" | "start timeout" | "stop timeout" | "shutdown timeout" | "shutdown forceStop" | "destroy purge" | "destroy destroy-unreferenced-disks") return 0 ;;
+	"snapshot snapname" | "snapshot vmstate" | "snapshot description" | "rollback start" | "start timeout" | "stop timeout" | "shutdown timeout" | "shutdown forceStop") return 0 ;;
 	esac
 	return 1
 }
@@ -720,19 +720,35 @@ harness_vm_delete() { # vmid subpath [field=value ...]
 	_harness_vm_change delete "$@"
 }
 
-# harness_vm_destroy destroys a VM this run created, always with purge=1 and
-# destroy-unreferenced-disks=1 (it takes no fields: lib sends both), so PVE's
-# own worker frees every disk the VM owns and reports any it could not in its
-# task's exit status (harness_destroy_task_ok). It prints PVE's answer, the
-# task's UPID as JSON, which the caller hands to harness_vm_gone.
+# harness_vm_destroy destroys a VM this run created, with
+# `pveforge harness vm destroy`, which itself sends purge=1 and
+# destroy-unreferenced-disks=1 (this takes no fields), so PVE's own worker
+# frees every disk the VM owns and reports any it could not in its task's exit
+# status (harness_destroy_task_ok). The verb hard-stops a running VM first. It
+# prints the destroy task's UPID as JSON, which the caller hands to
+# harness_vm_gone: also when the task ended but the verb could not prove the
+# VM gone (status 1, proof=not-proven), since that proof is harness_vm_gone's
+# to judge. Every other failure stops the script with the verb's status.
 harness_vm_destroy() { # vmid
 	_harness_require_init
-	[ "$#" = 1 ] || _harness_die 2 "harness_vm_destroy takes only a VMID: lib itself sends purge=1 destroy-unreferenced-disks=1"
-	local vmid=$1
+	[ "$#" = 1 ] || _harness_die 2 "harness_vm_destroy takes only a VMID: pveforge harness vm destroy itself sends purge=1 destroy-unreferenced-disks=1"
+	local vmid=$1 out rc upid
 	_harness_require_declared "$vmid"
-	_harness_screen_fields destroy "$vmid" purge=1 destroy-unreferenced-disks=1
 	_harness_guard_existing "$vmid" destroy
-	_harness_mutate delete "$(_harness_vm_path "$vmid" "")" purge=1 destroy-unreferenced-disks=1
+	echo "harness: harness vm destroy $vmid" >&2
+	# The status is taken in this form: after `if ! cmd`, $? is the
+	# negation's, 0 for a command that failed.
+	if out=$("$PVEFORGE_BIN" harness vm destroy "$HARNESS_TARGET" "$vmid" --yes \
+		--roster "$HARNESS_ROSTER" --created-file "$HARNESS_CREATED_FILE" \
+		--pool "$HARNESS_POOL" --tag "$HARNESS_TAG" -o json); then rc=0; else rc=$?; fi
+	case $rc in
+	0 | 1) ;;
+	*) _harness_die "$rc" "VM $vmid: harness vm destroy failed" ;;
+	esac
+	upid=$("$HARNESS_TOOL_JQ" -c -s --argjson rc "$rc" \
+		'if length == 1 and (.[0] | type) == "object" and ($rc == 0 or .[0].proof == "not-proven") then .[0].upid | strings else empty end' <<<"$out" 2>/dev/null) || upid=""
+	[ -n "$upid" ] || _harness_die 1 "VM $vmid: harness vm destroy failed (status $rc): it reported no finished destroy task"
+	printf '%s\n' "$upid"
 }
 
 # ---- Proof that a VMID is free, or a VM gone. ----
@@ -786,8 +802,8 @@ harness_vmid_free() { # vmid [log]
 # frees every disk inside eval { vdisk_free } with a log_warn on failure, and
 # with destroy-unreferenced-disks=1 its worker also lists and frees every
 # images volume the VMID owns: a disk left makes the task "WARNINGS: <n>".
-# pveforge's api delete exits 0 on WARNINGS too (internal/pve/task.go), so
-# its status proves nothing. Only a status for exactly this task counts: its
+# pveforge's task wait succeeds on WARNINGS too (internal/pve/task.go), so a
+# task that ended proves nothing. Only a status for exactly this task counts: its
 # upid is the UPID printed, and its type, id and node are qmdestroy, vmid and
 # this node.
 harness_destroy_task_ok() { # vmid destroy-answer [log]

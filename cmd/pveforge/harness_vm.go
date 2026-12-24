@@ -246,7 +246,13 @@ the VMID is free cluster-wide, and the pool no longer lists it). Reuses
 VMDestroy's fail-closed status-gated stop before the destroy. The VMID must
 be listed in this run's created-VM ledger (--created-file or
 $HARNESS_CREATED_FILE) — an unconditional gate — and the destroy must be
-confirmed with --yes. Exits non-zero if the gone-proof fails.`,
+confirmed with --yes. Exits non-zero if the gone-proof fails.
+
+The report's upid is the destroy task's. When that task ended (OK, or with
+warnings) and the VM is still not proven gone, the report says
+proof=not-proven, carries the upid for 'harness vm gone --destroy-task', and
+the exit status is 1. When the task failed or was not seen to end, nothing is
+printed on stdout.`,
 		Args: cobra.ExactArgs(2),
 	}
 	addRosterFlag(cmd)
@@ -297,7 +303,8 @@ confirmed with --yes. Exits non-zero if the gone-proof fails.`,
 		}
 
 		// Leaf-issued final DELETE with BOTH params (F1). Screen them against
-		// lib.sh's allow-list; lib sends exactly these two and no caller field.
+		// the harness allow-list: exactly these two, and no caller field (lib.sh
+		// destroys through this verb and sends neither itself).
 		for _, k := range []string{"purge", "destroy-unreferenced-disks"} {
 			if !outer.AllowedField("destroy", k) {
 				return fmt.Errorf("destroy %s is not an allowed harness field", k)
@@ -314,9 +321,12 @@ confirmed with --yes. Exits non-zero if the gone-proof fails.`,
 
 		// Gone-proof: fail the command non-zero if it cannot be proven gone.
 		if err := outer.VMGone(cmd.Context(), client, cfg, vmid, upid); err != nil {
-			return fmt.Errorf("vm %d: destroy issued but not proven gone: %w", vmid, err)
+			// The task ended: a caller that judges the proof itself (lib.sh)
+			// needs its UPID, so it is reported beside the failure.
+			rerr := kvjson.Render(cmd.OutOrStdout(), format, map[string]any{"target": args[0], "vmid": vmid, "result": "destroy-task-ended", "proof": "not-proven", "upid": upid})
+			return errors.Join(fmt.Errorf("vm %d: destroy issued but not proven gone: %w", vmid, err), rerr)
 		}
-		return kvjson.Render(cmd.OutOrStdout(), format, map[string]any{"target": args[0], "vmid": vmid, "result": "destroyed", "proof": "gone"})
+		return kvjson.Render(cmd.OutOrStdout(), format, map[string]any{"target": args[0], "vmid": vmid, "result": "destroyed", "proof": "gone", "upid": upid})
 	}
 	markDestructive(cmd)
 	return cmd

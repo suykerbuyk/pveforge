@@ -51,10 +51,11 @@ package sourceguard
 // WHAT THIS GUARD CANNOT SEE (accepted residuals; a call-SITE guard, not a
 // call graph):
 //
-//   - runtime data: `pveforge api delete /nodes/<n>/qemu/<vmid>` (api.go's
-//     row is the source site only), the shell harness (lib.sh
-//     harness_vm_destroy → `pveforge api delete`), and a Go self-exec such
-//     as exec.Command(os.Args[0], "api", "delete", …);
+//   - runtime data: the path of `pveforge api delete` (api.go's row is the
+//     source site only), and a Go self-exec such as
+//     exec.Command(os.Args[0], "api", "delete", …). A QEMU VM's own path is
+//     refused at run time (cmd/pveforge/api_vm_delete.go, tested there), not
+//     by this guard;
 //   - a computed method string: "DEL"+"ETE", strings.ToUpper("delete"), a
 //     lowercase "delete" handed to http.NewRequestWithContext inside
 //     internal/pve (whether PVE accepts a lowercase method is unverified),
@@ -209,7 +210,9 @@ var destroySites = []destroySite{
 
 	// DELETEs that are not a VM destroy.
 	{"cmd/pveforge/api.go", "newAPICmd", dtMethodDelete, 1, "non-vm-delete",
-		"registers `pveforge api delete`; its path is operator data at run time, which no source guard can see (D3)"},
+		"registers `pveforge api delete`; its path is operator data at run time, which no source guard can see (D3); a QEMU VM's own path is refused at run time (api_vm_delete.go)"},
+	{"cmd/pveforge/api.go", "newAPIVerbCmd", dtMethodDelete, 1, "non-vm-delete",
+		"the condition of the QEMU VM path refusal; it compares the method and sends nothing"},
 	{"cmd/pveforge/api.go", "newAPICmd", dtNewAPICmd, 1, "funnel", "the declaration of the raw API command"},
 	{"cmd/pveforge/main.go", "newRootCmd", dtNewAPICmd, 1, "funnel", "its one registration, under the root"},
 	{"internal/pve/rawrequest.go", "Client.RawRequest", dtMethodDelete, 1, "non-vm-delete", "the method switch itself (query-string encoding)"},
@@ -914,6 +917,8 @@ func vmDestroyReceiverEscapes(fset *token.FileSet, fd *ast.FuncDecl) []string {
 //	api-verb     newAPIVerbCmd's first (method) argument
 //	case-clause  a value of a switch case (RawRequest's method switch)
 //	compare      one side of `r.Method == http.MethodDelete` (a fake server)
+//	verb-guard   one side of `if method == http.MethodDelete` (the api
+//	             verbs' refusal of a VM path)
 var destroyTokenShapes = map[destroyKey]string{
 	{"internal/pve/vmdestroy.go", "Client.DestroyVM", dtMethodDelete}:                     "request-arg",
 	{"cmd/pveforge/harness_vm.go", "newHarnessVMDestroyCmd", dtMethodDelete}:              "request-arg",
@@ -925,6 +930,7 @@ var destroyTokenShapes = map[destroyKey]string{
 	{"internal/idempotent/networkbridge.go", "revertStagedAfter", dtMethodDelete}:         "request-arg",
 	{"internal/idempotent/storagevolume.go", "VolumeFreeOrphans.freeOne", dtMethodDelete}: "request-arg",
 	{"cmd/pveforge/api.go", "newAPICmd", dtMethodDelete}:                                  "api-verb",
+	{"cmd/pveforge/api.go", "newAPIVerbCmd", dtMethodDelete}:                              "verb-guard",
 	{"internal/pve/rawrequest.go", "Client.RawRequest", dtMethodDelete}:                   "case-clause",
 	{"internal/pvefake/rest.go", "BridgeREST.Server", dtMethodDelete}:                     "compare",
 	{"internal/pvefake/rest.go", "FieldsREST.Server", dtMethodDelete}:                     "compare",
@@ -958,6 +964,7 @@ var destroyFuncRequests = map[[2]string]int{
 	{"internal/harness/probe/probe.go", "Driver.cleanupTeardown"}:              1,
 	{"internal/pve/capture_harness_batchc.go", "Client.destroyAndConfirmGone"}: 0,
 	{"cmd/pveforge/api.go", "newAPICmd"}:                                       0,
+	{"cmd/pveforge/api.go", "newAPIVerbCmd"}:                                   1,
 	{"internal/pve/rawrequest.go", "Client.RawRequest"}:                        1,
 	{"internal/pve/snapshot.go", "Client.CascadeDeleteSnapshots"}:              1,
 	{"internal/idempotent/networkbridge.go", "NetworkBridgeEnsure.stage"}:      3,
@@ -1137,6 +1144,15 @@ func deleteTokenProblem(parent map[ast.Node]ast.Node, tok *ast.SelectorExpr, sha
 			}
 		}
 		return "http.MethodDelete is not compared with a request's Method"
+	case "verb-guard":
+		if be, ok := parent[tok].(*ast.BinaryExpr); ok && be.Op == token.EQL {
+			if id, ok := be.X.(*ast.Ident); ok && id.Name == "method" && be.Y == tok {
+				if st, ok := parent[be].(*ast.IfStmt); ok && st.Cond == be {
+					return ""
+				}
+			}
+		}
+		return "http.MethodDelete is not the condition `method == http.MethodDelete` of an if"
 	}
 	return "no shape is pinned for this DELETE token"
 }

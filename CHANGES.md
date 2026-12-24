@@ -219,3 +219,24 @@ beyond what it compares.
 - Added flags: `harness golden --no-zfs`, `harness reset --no-zfs`.
 - Added environment variable: `PVEFORGE_ROSTER_PASSPHRASE_COMMAND`.
 - Wording only: the descriptions of `network` and `vm snapshot create`.
+
+## v0.3.0 (not yet tagged)
+
+### Breaking
+- `pveforge api delete` now refuses a QEMU VM's own path
+  (`/nodes/<node>/qemu/<vmid>`, however it is spelled) with exit 4, before
+  anything is sent. Use `pveforge vm destroy <target-id> <vmid> --yes`. It needs
+  `Sys.Audit` on the node, and does not send `destroy-unreferenced-disks`.
+  Snapshot and other sub-paths are unchanged. `pveforge schema diff` cannot
+  report this.
+
+### Added
+- `harness vm destroy` reports the destroy task's `upid`, also when the task
+  ended but the VM is not proven gone (`proof=not-proven`, exit 1).
+
+### Fixed
+- none
+
+### Contract
+`pveforge schema diff` from v0.2.0 reports `additive` (the `upid` field); the
+refusal under Breaking is beyond what it compares.

@@ -64,7 +64,7 @@ func exit4WriteRows() []exit4Row {
 		{name: "acl enable-vm-destroy", path: "acl enable-vm-destroy", target: "keyed", args: a("acl", "enable-vm-destroy", "keyed", "--yes")},
 		{name: "api post", path: "api post", target: "ins", args: a("api", "post", "/nodes/n1/qemu/100/status/start", "ins")},
 		{name: "api put", path: "api put", target: "ins", args: a("api", "put", "/nodes/n1/qemu/100/config", "ins")},
-		{name: "api delete", path: "api delete", target: "ins", args: a("api", "delete", "/nodes/n1/qemu/100", "ins")},
+		{name: "api delete", path: "api delete", target: "ins", args: a("api", "delete", "/nodes/n1/qemu/100/snapshot/s1", "ins")},
 		{name: "harness build", path: "harness build", target: "ins", args: a("harness", "build", "ins")},
 		{name: "harness golden", path: "harness golden", target: "ins", args: a("harness", "golden", "ins")},
 		{name: "harness probe", path: "harness probe", target: "ins", args: a("harness", "probe", "ins")},

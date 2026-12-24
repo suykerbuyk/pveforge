@@ -12,10 +12,10 @@ import (
 // (lib.sh:449-453). It is one VMID per line, and membership is an exact
 // whole-line match (the shell's `grep -qxF`).
 //
-// S4: this is the Go harness's OWN per-run ledger, independent of the
-// shell's. lib.sh holds its path in a per-run variable (a fresh mktemp), not
-// a stable shared path, so the two cannot drive one shared ledger; nothing
-// here reads or writes the shell's file.
+// S4: the format is the shell's, and the file is whichever the caller names.
+// lib.sh holds its own record in a per-run variable (a fresh mktemp) and
+// passes it to `harness vm destroy` as --created-file, so for that destroy
+// this reads the shell's file, and it gates the destroy.
 type Ledger struct {
 	path string
 }
